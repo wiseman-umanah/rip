@@ -1,0 +1,11 @@
+// Used only if you deploy as a Cloudflare Worker (Workers & Pages → Create → Import a repository).
+// Cloudflare Pages ignores this file; there you just set the build output directory to `out`.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "revenant",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./out",
+    "not_found_handling": "404-page"
+  }
+}

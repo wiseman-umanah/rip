@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+@theme {
+  --color-night: #040618; /* landing page background, from design.md */
+  --color-ground: #02060d; /* the earth in the graveyard artwork */
+  --color-ember: #ff8904; /* candle / CTA orange */
+  --color-mist: #b9bfcc; /* body copy */
+
+  --font-display: var(--font-delius), cursive;
+  --font-mono: var(--font-dm-mono), ui-monospace, monospace;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+@property --flash {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--color-night);
+}
+
+body {
+  background: var(--color-night);
+  color: white;
+  font-family: var(--font-sans);
+}
+
+/* Keep the page still while the loader is up. */
+html[data-loading] body {
+  overflow: hidden;
+}
+
+::selection {
+  background: rgb(255 137 4 / 0.35);
+}
+
+/* ---------- Stage: the 1440×1024 design, scaled to the viewport ---------- */
+
+.hero {
+  /* Always edge to edge. On phones, zoom in (up to 2× the screen width) so the hand stays big. */
+  --stage-w: max(100vw, min(140.625svh, 200vw));
+  --stage-h: calc(var(--stage-w) * 1024 / 1440);
+  /* On short, wide screens, lift the artwork (cropping empty sky) so the copy and button fit on screen. */
+  --stage-top: min(0px, calc(100svh - var(--stage-h) * 0.528 - 320px));
+}
+
+.stage {
+  top: var(--stage-top);
+  width: var(--stage-w);
+  height: var(--stage-h);
+}
+
+.hero-copy {
+  padding-top: calc(var(--stage-top) + var(--stage-h) * 0.528);
+}
+
+.ground-band {
+  top: calc(var(--stage-top) + var(--stage-h) * 0.6);
+  background: linear-gradient(to bottom, transparent, var(--color-ground) 20%);
+}
+
+/* ---------- Reactions to lightning (--flash is 0..1, set by components/lightning.tsx) ---------- */
+
+.scene-tree {
+  opacity: calc(0.5 + var(--flash) * 0.4);
+  filter: brightness(calc(0.85 + var(--flash) * 1.6)) saturate(0.9);
+}
+
+.scene-ground {
+  filter: brightness(calc(1 + var(--flash) * 2.2));
+}
+
+.scene-hand {
+  filter: brightness(calc(0.85 + var(--flash) * 1.1)) drop-shadow(0 0 calc(var(--flash) * 24px) rgb(160 190 255 / 0.8));
+}
+
+.logo-glow {
+  filter: drop-shadow(0 0 calc(4px + var(--flash) * 18px) rgb(180 205 255 / calc(0.15 + var(--flash) * 0.8)));
+}
+
+.pumpkin-glow {
+  mix-blend-mode: screen;
+  filter: brightness(calc(1 + var(--flash) * 0.8));
+}
+
+/* ---------- Ambient motion ---------- */
+
+@keyframes candle {
+  0%, 100% { opacity: 0.85; transform: scale(1); }
+  12% { opacity: 1; transform: scale(1.04); }
+  23% { opacity: 0.7; transform: scale(0.97); }
+  41% { opacity: 0.95; transform: scale(1.02); }
+  57% { opacity: 0.75; }
+  73% { opacity: 1; transform: scale(1.03); }
+  88% { opacity: 0.8; transform: scale(0.99); }
+}
+
+.candle-flicker {
+  animation: candle 2.6s ease-in-out infinite;
+}
+
+@keyframes fog-drift {
+  from { transform: translateX(-12%); }
+  to { transform: translateX(12%); }
+}
+
+.fog {
+  pointer-events: none;
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  background:
+    radial-gradient(ellipse 30% 50% at 20% 50%, rgb(110 130 180 / 0.06), transparent 70%),
+    radial-gradient(ellipse 25% 45% at 55% 55%, rgb(110 130 180 / 0.05), transparent 70%),
+    radial-gradient(ellipse 30% 50% at 85% 45%, rgb(110 130 180 / 0.06), transparent 70%);
+  filter: blur(18px);
+}
+
+.fog-back {
+  top: calc(var(--stage-top) + var(--stage-h) * 0.3);
+  height: calc(var(--stage-h) * 0.3);
+  animation: fog-drift 38s ease-in-out infinite alternate;
+}
+
+.fog-front {
+  top: calc(var(--stage-top) + var(--stage-h) * 0.4);
+  height: calc(var(--stage-h) * 0.25);
+  opacity: 0.8;
+  animation: fog-drift 26s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes cta-pulse {
+  0%, 100% { box-shadow: 0 0 22px 2px rgb(255 137 4 / 0.45), 0 8px 30px -6px rgb(255 120 0 / 0.6); }
+  50% { box-shadow: 0 0 34px 6px rgb(255 137 4 / 0.6), 0 8px 40px -4px rgb(255 120 0 / 0.75); }
+}
+
+.cta-glow {
+  animation: cta-pulse 3.2s ease-in-out infinite;
+}
+
+/* Distant sheet lightning on the loading screen: two soft pulses every few seconds. */
+@keyframes splash-flicker {
+  0%, 62%, 66%, 70%, 100% { opacity: 0; }
+  63% { opacity: 0.5; }
+  68% { opacity: 0.3; }
+}
+
+.splash-flicker {
+  background: radial-gradient(ellipse 60% 50% at 30% 0%, rgb(140 170 255 / 0.35), transparent 70%);
+  animation: splash-flicker 4.5s linear infinite;
+}
+
+/* Bat wings: flip the wing about the shoulder line to flap. */
+@keyframes bat-flap {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(-0.55); }
+}
+
+.bat-wing {
+  transform-box: view-box;
+  transform-origin: 50% 40%;
+  animation: bat-flap 0.22s ease-in-out infinite;
+}
+
+/* Sound button: a soft ring while the browser is still waiting for a first click to allow audio. */
+@keyframes sound-wait {
+  0% { box-shadow: 0 0 0 0 rgb(255 137 4 / 0.45); }
+  100% { box-shadow: 0 0 0 14px rgb(255 137 4 / 0); }
+}
+
+.sound-waiting {
+  animation: sound-wait 1.8s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .candle-flicker,
+  .fog-back,
+  .fog-front,
+  .cta-glow,
+  .splash-flicker,
+  .sound-waiting {
+    animation: none;
+  }
+}
