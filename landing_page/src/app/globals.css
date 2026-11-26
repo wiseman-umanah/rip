@@ -37,6 +37,20 @@ html[data-loading] body {
   background: rgb(255 137 4 / 0.35);
 }
 
+/* Hide the scrollbar  */
+body ::-webkit-scrollbar {
+	display: none;
+}
+
+body {
+	-ms-overflow-style: none;
+}
+
+html {
+	scrollbar-width: none;
+}
+
+
 /* ---------- Stage: the 1440×1024 design, scaled to the viewport ---------- */
 
 .hero {
