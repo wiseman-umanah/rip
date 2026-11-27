@@ -35,29 +35,39 @@ const brace: Variants = {
   show: { opacity: 1, x: 0, transition: { delay: 0.35, duration: 0.9, ease: [0.22, 1, 0.36, 1] } },
 };
 
+/** One flight path for the logo and its ghost, so they travel together. */
+const FLIGHT = { duration: 1.25, ease: [0.65, 0, 0.35, 1] } as const;
+
 /**
  * The {Revenant} wordmark. On launch the braces part, the letters rise out of the fog one by one, and
  * the ghost from the loading screen flies into its place beside the "{".
+ *
+ * It carries a shared `layoutId`, so when the landing page's big logo unmounts and the graveyard's
+ * top-bar logo mounts, Motion flies (and shrinks) the one into the other.
+ *
+ * - `intro`: play the letter-by-letter entrance (off for the top bar when arriving from the landing page).
+ * - `heading`: also render the page's <h1>Revenant</h1> for screen readers.
  */
-export function RevenantLogo({ className }: { className?: string }) {
+export function RevenantLogo({ className, intro = true, heading = true }: { className?: string; intro?: boolean; heading?: boolean }) {
   const launched = useLaunched();
   const reduceMotion = useReducedMotion();
   const state = launched || reduceMotion ? "show" : "hide";
+  const initial = intro ? "hide" : false;
 
   return (
-    <div className={cn("relative aspect-[455/69]", className)}>
-      <h1 className="sr-only">Revenant</h1>
+    <motion.div layoutId="revenant-logo" transition={FLIGHT} className={cn("relative aspect-[455/69]", className)}>
+      {heading && <h1 className="sr-only">Revenant</h1>}
       <svg viewBox="0 0 455 69" className="logo-glow size-full overflow-visible" fill="white" aria-hidden>
-        <motion.path d={BRACE_OPEN} variants={brace} custom={1} initial="hide" animate={state} />
-        <motion.path d={BRACE_CLOSE} variants={brace} custom={-1} initial="hide" animate={state} />
+        <motion.path d={BRACE_OPEN} variants={brace} custom={1} initial={initial} animate={state} />
+        <motion.path d={BRACE_CLOSE} variants={brace} custom={-1} initial={initial} animate={state} />
         {LETTERS.map((d, i) => (
-          <motion.path key={i} d={d} variants={letter} custom={i} initial="hide" animate={state} />
+          <motion.path key={i} d={d} variants={letter} custom={i} initial={initial} animate={state} />
         ))}
       </svg>
       {/* 68×95 ghost at (23, -10) in the 455×69 design box. */}
       <div className="absolute top-[-14.5%] left-[5%] w-[15%]">
         {launched ? (
-          <motion.div layoutId="revenant-ghost" transition={{ duration: 1.1, ease: [0.65, 0, 0.35, 1] }}>
+          <motion.div layoutId="revenant-ghost" transition={FLIGHT}>
             <motion.div
               animate={reduceMotion ? undefined : { y: [0, -4, 0], rotate: [0, -1.5, 0] }}
               transition={{ duration: 4, repeat: Infinity, ease: "easeInOut", delay: 1.2 }}>
@@ -68,6 +78,6 @@ export function RevenantLogo({ className }: { className?: string }) {
           <div className="aspect-[138/194] w-full" />
         )}
       </div>
-    </div>
+    </motion.div>
   );
 }

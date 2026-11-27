@@ -125,21 +125,32 @@ function sendTo(node: AudioNode, dry: number, wetAmount: number) {
   node.connect(w).connect(r.verb);
 }
 
+function loadFile(c: AudioContext, url: string) {
+  let buffer = fileCache.get(url);
+  if (!buffer) {
+    buffer = fetch(url)
+      .then((res) => res.arrayBuffer())
+      .then((data) => c.decodeAudioData(data))
+      .catch(() => null);
+    fileCache.set(url, buffer);
+  }
+  return buffer;
+}
+
+/** Fetch and decode every one-shot recording as soon as audio wakes, so the first play is instant. */
+function preloadFiles(c: AudioContext) {
+  for (const [kind, list] of Object.entries(SOUND_FILES)) {
+    if (kind === "hymn") continue;
+    list?.forEach((url) => void loadFile(c, url));
+  }
+}
+
 /** Plays a recording from SOUND_FILES if there is one. Returns false to fall back to the synth. */
 function playFile(kind: keyof typeof SOUND_FILES, opts: { gain?: number; pan?: number; delay?: number } = {}) {
   const list = SOUND_FILES[kind];
   const r = ready();
   if (!list?.length || !r) return false;
-  const url = pick(list);
-  let buffer = fileCache.get(url);
-  if (!buffer) {
-    buffer = fetch(url)
-      .then((res) => res.arrayBuffer())
-      .then((data) => r.c.decodeAudioData(data))
-      .catch(() => null);
-    fileCache.set(url, buffer);
-  }
-  buffer.then((b) => {
+  loadFile(r.c, pick(list)).then((b) => {
     const now = ready();
     if (!b || !now) return;
     const src = now.c.createBufferSource();
@@ -573,6 +584,481 @@ export function startLoaderAmbience() {
   };
 }
 
+/* ------------------------------------------------------------------ hymn */
+
+/** Loops a recording from SOUND_FILES.hymn. Returns a fade-out stop, or null to use the synth. */
+function loopFile(kind: keyof typeof SOUND_FILES, level: number) {
+  const list = SOUND_FILES[kind];
+  const r = ready();
+  if (!list?.length || !r) return null;
+  const { c } = r;
+  const bus = c.createGain();
+  bus.gain.setValueAtTime(0, c.currentTime);
+  bus.gain.linearRampToValueAtTime(level, c.currentTime + 4);
+  sendTo(bus, 0.8, 0.3);
+  let src: AudioBufferSourceNode | null = null;
+  let stopped = false;
+  fetch(pick(list))
+    .then((res) => res.arrayBuffer())
+    .then((data) => c.decodeAudioData(data))
+    .then((b) => {
+      if (stopped) return;
+      src = c.createBufferSource();
+      src.buffer = b;
+      src.loop = true;
+      src.connect(bus);
+      src.start();
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    const now = c.currentTime;
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(bus.gain.value, now);
+    bus.gain.linearRampToValueAtTime(0, now + 2);
+    src?.stop(now + 2.1);
+  };
+}
+
+/** D minor, B♭, G minor, A: a slow, mournful turn, one chord every seven seconds. */
+const HYMN_CHORDS = [
+  [146.83, 174.61, 220.0, 293.66],
+  [116.54, 174.61, 233.08, 293.66],
+  [98.0, 146.83, 196.0, 233.08],
+  [110.0, 164.81, 220.0, 277.18],
+];
+
+/**
+ * A choir humming in a far-off chapel: four voices through "oo"/"ah" formants, drowned in reverb,
+ * moving slowly through a minor progression under a low drone. Sits quietly under the thunder.
+ * Returns a stop function that fades it out.
+ */
+export function startHymn() {
+  const fromFile = loopFile("hymn", 0.5);
+  if (fromFile) return fromFile;
+  const r = ready();
+  if (!r) return () => {};
+  const { c } = r;
+  const t0 = c.currentTime + 0.05;
+
+  const bus = c.createGain();
+  bus.gain.setValueAtTime(0, t0);
+  bus.gain.linearRampToValueAtTime(0.42, t0 + 6);
+  sendTo(bus, 0.35, 1.1);
+
+  // Mouth: formants that drift between "oo" and "ah" as the choir breathes.
+  const mouth = c.createGain();
+  const lowCut = c.createBiquadFilter();
+  lowCut.type = "lowpass";
+  lowCut.frequency.value = 2400;
+  lowCut.connect(bus);
+  const vowelLfo = c.createOscillator();
+  vowelLfo.frequency.value = 0.06;
+  vowelLfo.start(t0);
+  for (const [freq, q, gain, sweep] of [
+    [480, 4, 1, 140],
+    [880, 6, 0.45, 160],
+    [2550, 9, 0.12, 0],
+  ]) {
+    const bp = c.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = freq;
+    bp.Q.value = q;
+    if (sweep) {
+      const depth = c.createGain();
+      depth.gain.value = sweep;
+      vowelLfo.connect(depth).connect(bp.frequency);
+    }
+    const g = c.createGain();
+    g.gain.value = gain;
+    mouth.connect(bp).connect(g).connect(lowCut);
+  }
+
+  // Four voices, each two slightly detuned saws with a gentle, unsynchronised vibrato.
+  const oscillators: OscillatorNode[] = [vowelLfo];
+  const voices = HYMN_CHORDS[0].map((freq, v) => {
+    const voiceGain = c.createGain();
+    voiceGain.gain.value = v === 0 ? 0.22 : 0.16;
+    voiceGain.connect(mouth);
+    const vib = c.createOscillator();
+    vib.frequency.value = rand(4.2, 5.4);
+    const vibDepth = c.createGain();
+    vibDepth.gain.value = freq * 0.004;
+    vib.connect(vibDepth);
+    vib.start(t0);
+    oscillators.push(vib);
+    const pair = [-7, 7].map((cents) => {
+      const o = c.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.value = freq;
+      o.detune.value = cents + rand(-3, 3);
+      vibDepth.connect(o.frequency);
+      o.connect(voiceGain);
+      o.start(t0);
+      oscillators.push(o);
+      return o;
+    });
+    return { pair, voiceGain };
+  });
+
+  // The organ's pedal: a low D that never moves.
+  const pedal = c.createOscillator();
+  pedal.type = "sine";
+  pedal.frequency.value = 73.42;
+  const pedalGain = c.createGain();
+  pedalGain.gain.value = 0.18;
+  pedal.connect(pedalGain).connect(bus);
+  pedal.start(t0);
+  oscillators.push(pedal);
+
+  let chord = 0;
+  const step = () => {
+    chord = (chord + 1) % HYMN_CHORDS.length;
+    const now = c.currentTime;
+    voices.forEach(({ pair, voiceGain }, v) => {
+      const target = HYMN_CHORDS[chord][v];
+      pair.forEach((o) => o.frequency.setTargetAtTime(target, now, 0.9));
+      // Each new chord swells in and settles.
+      voiceGain.gain.setTargetAtTime((v === 0 ? 0.22 : 0.16) * 1.25, now, 0.8);
+      voiceGain.gain.setTargetAtTime(v === 0 ? 0.22 : 0.16, now + 3, 1.5);
+    });
+  };
+  const timer = setInterval(step, 7000);
+
+  return () => {
+    clearInterval(timer);
+    const now = c.currentTime;
+    bus.gain.cancelScheduledValues(now);
+    bus.gain.setValueAtTime(bus.gain.value, now);
+    bus.gain.linearRampToValueAtTime(0, now + 2.5);
+    oscillators.forEach((o) => o.stop(now + 2.6));
+  };
+}
+
+/* ----------------------------------------------------------------- laugh */
+
+let growlCurve: Float32Array<ArrayBuffer> | null = null;
+
+/** A deep, gravelly man's "HA… HA… HA… HAAAA", for when a grave is opened. */
+export function playLaugh() {
+  if (playFile("laugh", { gain: 1.15, pan: rand(-0.25, 0.25) })) return;
+  const r = ready();
+  if (!r || !white) return;
+  const { c } = r;
+
+  if (!growlCurve) {
+    growlCurve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) {
+      const x = (i / 1023) * 2 - 1;
+      growlCurve[i] = Math.tanh(x * 2.6);
+    }
+  }
+  const growl = c.createWaveShaper();
+  growl.curve = growlCurve;
+
+  const voice = c.createGain();
+  voice.gain.value = 0.75;
+  growl.connect(voice);
+
+  // "ah", male formants.
+  const formants = [
+    [700, 6, 1],
+    [1150, 8, 0.55],
+    [2500, 10, 0.22],
+  ].map(([f, q, g]) => {
+    const bp = c.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = f;
+    bp.Q.value = q;
+    const gg = c.createGain();
+    gg.gain.value = g;
+    bp.connect(gg).connect(growl);
+    return bp;
+  });
+
+  const syllables = Math.round(rand(4, 5));
+  let t = c.currentTime + 0.08;
+  let f0 = rand(118, 132);
+  for (let i = 0; i <= syllables; i++) {
+    const last = i === syllables;
+    const dur = last ? rand(0.75, 0.95) : rand(0.15, 0.2);
+    const start = last ? f0 * 1.12 : f0;
+
+    const o = c.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(start, t);
+    o.frequency.exponentialRampToValueAtTime(start * (last ? 0.62 : 0.86), t + dur);
+    // A sub-octave under the voice gives it the gravel.
+    const sub = c.createOscillator();
+    sub.type = "square";
+    sub.frequency.setValueAtTime(start / 2, t);
+    sub.frequency.exponentialRampToValueAtTime((start / 2) * (last ? 0.62 : 0.86), t + dur);
+    const subGain = c.createGain();
+    subGain.gain.value = 0.3;
+
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.5, t + 0.02);
+    g.gain.setValueAtTime(0.5, t + dur * 0.5);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g);
+    sub.connect(subGain).connect(g);
+    formants.forEach((f) => g.connect(f));
+
+    // The breathy "H".
+    const h = c.createBufferSource();
+    h.buffer = white;
+    const hf = c.createBiquadFilter();
+    hf.type = "bandpass";
+    hf.frequency.value = 1400;
+    hf.Q.value = 0.7;
+    const hg = c.createGain();
+    hg.gain.setValueAtTime(0.18, t);
+    hg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    h.connect(hf).connect(hg).connect(voice);
+
+    o.start(t);
+    o.stop(t + dur + 0.02);
+    sub.start(t);
+    sub.stop(t + dur + 0.02);
+    h.start(t, rand(0, 0.5));
+    h.stop(t + 0.08);
+
+    t += dur + rand(0.07, 0.11);
+    f0 *= rand(0.95, 0.98);
+  }
+
+  sendTo(voice, 0.75, 0.9);
+}
+
+/* --------------------------------------------------------- stone & whoosh */
+
+/** Stone grinding on stone: the slab of a grave being pushed aside. */
+export function playGraveRumble() {
+  const r = ready();
+  if (!r || !brown) return;
+  const { c } = r;
+  const t0 = c.currentTime;
+  const src = c.createBufferSource();
+  src.buffer = brown;
+  const lp = c.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.value = 260;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(0.7, t0 + 0.08);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + 1.3);
+  // Judder: the stone catches and slips.
+  const judder = c.createOscillator();
+  judder.type = "square";
+  judder.frequency.value = 17;
+  const jd = c.createGain();
+  jd.gain.value = 0.25;
+  judder.connect(jd).connect(g.gain);
+  src.connect(lp).connect(g);
+  sendTo(g, 0.9, 0.4);
+  src.start(t0, rand(0, 4));
+  src.stop(t0 + 1.4);
+  judder.start(t0);
+  judder.stop(t0 + 1.4);
+}
+
+/** Air rushing past: a ghost darting away. `pan` -1..1. */
+export function playWhoosh(pan = 0) {
+  const r = ready();
+  if (!r || !brown) return;
+  const { c } = r;
+  const t0 = c.currentTime;
+  const src = c.createBufferSource();
+  src.buffer = brown;
+  const bp = c.createBiquadFilter();
+  bp.type = "bandpass";
+  bp.Q.value = 1.4;
+  bp.frequency.setValueAtTime(300, t0);
+  bp.frequency.exponentialRampToValueAtTime(1600, t0 + 0.3);
+  bp.frequency.exponentialRampToValueAtTime(400, t0 + 0.75);
+  const g = c.createGain();
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(0.45, t0 + 0.25);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.8);
+  const p = c.createStereoPanner();
+  p.pan.setValueAtTime(pan, t0);
+  p.pan.linearRampToValueAtTime(-pan * 0.3, t0 + 0.8);
+  src.connect(bp).connect(g).connect(p);
+  sendTo(p, 0.8, 0.5);
+  src.start(t0, rand(0, 4));
+  src.stop(t0 + 0.85);
+}
+
+/* ------------------------------------------------------------ stone wall */
+
+/** A wall cracking open: sharp snaps, a heavy thump, then rubble trickling down. */
+export function playStoneCrack() {
+  const r = ready();
+  if (!r || !white || !brown) return;
+  const { c } = r;
+  const t0 = c.currentTime + 0.02;
+
+  // Snaps.
+  for (let i = 0; i < 5; i++) {
+    const t = t0 + i * rand(0.05, 0.11);
+    const s = c.createBufferSource();
+    s.buffer = white;
+    const bp = c.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = rand(1800, 3800);
+    bp.Q.value = 1.5;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.5 * (1 - i * 0.12), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+    s.connect(bp).connect(g);
+    sendTo(g, 0.9, 0.3);
+    s.start(t, rand(0, 0.8));
+    s.stop(t + 0.08);
+  }
+
+  // The break: a low thump.
+  const thump = c.createOscillator();
+  thump.frequency.setValueAtTime(90, t0 + 0.35);
+  thump.frequency.exponentialRampToValueAtTime(35, t0 + 0.7);
+  const tg = c.createGain();
+  tg.gain.setValueAtTime(0, t0 + 0.35);
+  tg.gain.linearRampToValueAtTime(0.9, t0 + 0.37);
+  tg.gain.exponentialRampToValueAtTime(0.001, t0 + 0.9);
+  thump.connect(tg);
+  sendTo(tg, 1, 0.4);
+  thump.start(t0 + 0.35);
+  thump.stop(t0 + 1);
+
+  // Rubble: grains of filtered noise falling and thinning out.
+  const rubble = c.createBufferSource();
+  rubble.buffer = brown;
+  const hp = c.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.value = 500;
+  const rg = c.createGain();
+  rg.gain.setValueAtTime(0, t0 + 0.38);
+  rg.gain.linearRampToValueAtTime(0.5, t0 + 0.45);
+  rg.gain.exponentialRampToValueAtTime(0.001, t0 + 1.6);
+  const grain = c.createOscillator();
+  grain.type = "square";
+  grain.frequency.value = 23;
+  const gd = c.createGain();
+  gd.gain.value = 0.3;
+  grain.connect(gd).connect(rg.gain);
+  rubble.connect(hp).connect(rg);
+  sendTo(rg, 0.8, 0.3);
+  rubble.start(t0 + 0.38, rand(0, 4));
+  rubble.stop(t0 + 1.7);
+  grain.start(t0 + 0.38);
+  grain.stop(t0 + 1.7);
+}
+
+/* ------------------------------------------------------------------ bell */
+
+/** A single funeral bell toll: inharmonic partials, a long ring. For the notification bell. */
+export function playBellToll() {
+  const r = ready();
+  if (!r) return;
+  const { c } = r;
+  const t0 = c.currentTime + 0.02;
+  const base = 196;
+  const bus = c.createGain();
+  bus.gain.value = 0.32;
+  sendTo(bus, 0.7, 0.8);
+  for (const [ratio, level, decay] of [
+    [0.5, 0.5, 4],
+    [1, 1, 3.2],
+    [1.19, 0.5, 2.4],
+    [1.5, 0.35, 2],
+    [2, 0.4, 1.6],
+    [2.74, 0.22, 1.1],
+    [3.76, 0.14, 0.8],
+  ]) {
+    const o = c.createOscillator();
+    o.frequency.value = base * ratio;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(level, t0 + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0005, t0 + decay);
+    o.connect(g).connect(bus);
+    o.start(t0);
+    o.stop(t0 + decay + 0.1);
+  }
+}
+
+/* ------------------------------------------------------- quests and rising */
+
+/** A small, eerie chime when a quest is fixed (a minor arpeggio on a music box). */
+export function playQuestChime() {
+  const r = ready();
+  if (!r) return;
+  const { c } = r;
+  const t0 = c.currentTime + 0.02;
+  [587.33, 698.46, 880].forEach((f, i) => {
+    const t = t0 + i * 0.09;
+    const o = c.createOscillator();
+    o.type = "triangle";
+    o.frequency.value = f;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.18, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 1.2);
+    o.connect(g);
+    sendTo(g, 0.7, 0.7);
+    o.start(t);
+    o.stop(t + 1.3);
+  });
+}
+
+/** The dead rise: a rising choir chord blooming into a major key, with a low boom. */
+export function playResurrection() {
+  const r = ready();
+  if (!r) return;
+  const { c } = r;
+  const t0 = c.currentTime + 0.05;
+  const bus = c.createGain();
+  bus.gain.setValueAtTime(0, t0);
+  bus.gain.linearRampToValueAtTime(0.3, t0 + 1.2);
+  bus.gain.linearRampToValueAtTime(0.3, t0 + 3);
+  bus.gain.exponentialRampToValueAtTime(0.001, t0 + 6);
+  const lp = c.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.setValueAtTime(400, t0);
+  lp.frequency.exponentialRampToValueAtTime(3200, t0 + 2.5);
+  lp.connect(bus);
+  sendTo(bus, 0.5, 1.2);
+  // D minor → D major: the F rises to F♯ as the grave opens.
+  [146.83, 220, 293.66, 440].forEach((f) => {
+    for (const cents of [-8, 8]) {
+      const o = c.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.value = f;
+      o.detune.value = cents;
+      o.connect(lp);
+      o.start(t0);
+      o.stop(t0 + 6.1);
+    }
+  });
+  const third = c.createOscillator();
+  third.type = "sawtooth";
+  third.frequency.setValueAtTime(349.23, t0);
+  third.frequency.setTargetAtTime(369.99, t0 + 1.4, 0.25);
+  third.connect(lp);
+  third.start(t0);
+  third.stop(t0 + 6.1);
+  const boom = c.createOscillator();
+  boom.frequency.setValueAtTime(60, t0);
+  boom.frequency.exponentialRampToValueAtTime(30, t0 + 1.5);
+  const bg = c.createGain();
+  bg.gain.setValueAtTime(0.9, t0);
+  bg.gain.exponentialRampToValueAtTime(0.001, t0 + 2);
+  boom.connect(bg);
+  sendTo(bg, 1, 0.5);
+  boom.start(t0);
+  boom.stop(t0 + 2.1);
+}
+
 /* ---------------------------------------------------------------- control */
 
 async function wake() {
@@ -580,7 +1066,10 @@ async function wake() {
   if (!c) return;
   if (c.state !== "running") await c.resume().catch(() => {});
   running = c.state === "running";
-  if (running && wanted) startWind();
+  if (running && wanted) {
+    startWind();
+    preloadFiles(c);
+  }
   notify();
 }
 
@@ -625,6 +1114,11 @@ function subscribe(cb: () => void) {
   return () => {
     subscribers.delete(cb);
   };
+}
+
+/** Whether audio is actually playing right now (not just wanted). */
+export function isSoundRunning() {
+  return wanted && running;
 }
 
 function getState(): SoundState {

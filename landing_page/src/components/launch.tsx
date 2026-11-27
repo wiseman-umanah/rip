@@ -3,15 +3,9 @@
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 
-import ghostImg from "@/assets/ghost.webp";
-import graveyardImg from "@/assets/graveyard.webp";
-import handImg from "@/assets/hand.webp";
-import treeImg from "@/assets/tree.webp";
 import { Ghost } from "@/components/ghost";
+import { loadImage } from "@/lib/assets";
 import { startLoaderAmbience, useSoundState } from "@/lib/sound";
-
-/** Everything the first screen paints. The loader waits for all of it, so nothing pops in late. */
-const ASSETS = [graveyardImg.src, treeImg.src, handImg.src, ghostImg.src];
 /** Long enough for the ghost to drift once and the counter to read; short enough not to annoy. */
 const MIN_MS = 1800;
 /** Never hold the page back longer than this, even on a slow connection. */
@@ -22,17 +16,6 @@ const LaunchContext = createContext(false);
 /** True once the loading screen has gone and the page is playing its entrance. */
 export function useLaunched() {
   return use(LaunchContext);
-}
-
-function loadImage(src: string) {
-  return new Promise<void>((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      img.decode().then(resolve, resolve);
-    };
-    img.onerror = () => resolve();
-    img.src = src;
-  });
 }
 
 function Splash({ progress }: { progress: number }) {
@@ -93,18 +76,22 @@ function Splash({ progress }: { progress: number }) {
   );
 }
 
+/** Set once the loader has run, so moving between scenes never shows it again. */
+let launchedOnce = false;
+
 /**
- * Shows the ghost loader while fonts and the scene's images load, then fades it away. The ghost flies
- * into the {Revenant} logo and the page plays its entrance.
+ * Shows the ghost loader until `assets` (everything the first screen paints) and the fonts are
+ * ready, then fades it away so the page can play its entrance.
  */
-export function LaunchProvider({ children }: { children: ReactNode }) {
-  const [launched, setLaunched] = useState(false);
+export function LaunchProvider({ assets, children }: { assets: string[]; children: ReactNode }) {
+  const [launched, setLaunched] = useState(launchedOnce);
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
+    if (launchedOnce) return;
     let done = false;
     let loaded = 0;
-    const total = ASSETS.length + 1;
+    const total = assets.length + 1;
     const tick = () => {
       loaded += 1;
       if (!done) setProgress(loaded / total);
@@ -116,12 +103,13 @@ export function LaunchProvider({ children }: { children: ReactNode }) {
       setProgress(1);
       // Let the counter reach 100% before the curtain lifts.
       setTimeout(() => {
+        launchedOnce = true;
         setLaunched(true);
         document.documentElement.removeAttribute("data-loading");
       }, 450);
     };
 
-    const work = Promise.all([...ASSETS.map((src) => loadImage(src).then(tick)), document.fonts.ready.then(tick)]);
+    const work = Promise.all([...assets.map((src) => loadImage(src).then(tick)), document.fonts.ready.then(tick)]);
     const minWait = new Promise((resolve) => setTimeout(resolve, MIN_MS));
     Promise.all([work, minWait]).then(finish);
     const cap = setTimeout(finish, MAX_MS);
@@ -129,7 +117,7 @@ export function LaunchProvider({ children }: { children: ReactNode }) {
       done = true;
       clearTimeout(cap);
     };
-  }, []);
+  }, [assets]);
 
   return (
     <LaunchContext value={launched}>

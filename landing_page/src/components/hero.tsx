@@ -2,18 +2,15 @@
 
 import { motion, useAnimate, useReducedMotion } from "motion/react";
 import Image from "next/image";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import graveyardImg from "@/assets/graveyard.webp";
 import handImg from "@/assets/hand.webp";
 import treeImg from "@/assets/tree.webp";
 import { useLaunched } from "@/components/launch";
-import { Haunting } from "@/components/haunting";
-import { Lightning } from "@/components/lightning";
 import { RevenantLogo } from "@/components/revenant-logo";
-import { SoundToggle } from "@/components/sound-toggle";
-import { SITE } from "@/lib/site";
-import { ensureSound } from "@/lib/sound";
+import { SCENE_PATH, useScene } from "@/components/scene";
+import { ensureSound, isSoundRunning, playThunder, playWhoosh } from "@/lib/sound";
 import { onHaunt } from "@/lib/haunt";
 import { requestStrike } from "@/lib/strike";
 
@@ -27,6 +24,7 @@ function Rise({ delay, children, className }: { delay: number; children: React.R
       className={className}
       initial={{ opacity: 0, y: 18, filter: "blur(4px)" }}
       animate={launched ? { opacity: 1, y: 0, filter: "blur(0px)" } : undefined}
+      exit={{ opacity: 0, y: 28, transition: { duration: 0.45, ease: "easeIn" } }}
       transition={{ delay, duration: 0.8, ease: EASE }}>
       {children}
     </motion.div>
@@ -51,6 +49,7 @@ function Hand() {
         className="size-full"
         initial={{ y: "100%" }}
         animate={launched ? { y: reduceMotion ? "0%" : ["100%", "58%", "66%", "24%", "30%", "0%"] } : undefined}
+        exit={{ y: "100%", transition: { duration: 0.8, ease: [0.55, 0, 0.75, 0] } }}
         transition={{ delay: 0.5, duration: 2.6, times: [0, 0.22, 0.38, 0.62, 0.74, 1], ease: "easeOut" }}>
         <Image src={handImg} alt="" fill sizes="12vw" priority unoptimized className="scene-hand select-none" draggable={false} />
       </motion.div>
@@ -76,6 +75,7 @@ function PumpkinGlow({ className, delay }: { className: string; delay: number })
       className={`pumpkin-glow pointer-events-none absolute aspect-square -translate-1/2 ${className}`}
       initial={{ opacity: 0, scale: 0.6 }}
       animate={launched ? { opacity: 1, scale: 1 } : undefined}
+      exit={{ opacity: 0, scale: 0.4, transition: { duration: 0.6 } }}
       transition={{ delay, duration: 1.4, ease: "easeOut" }}
       aria-hidden>
       <div ref={scope} className="size-full">
@@ -85,17 +85,34 @@ function PumpkinGlow({ className, delay }: { className: string; delay: number })
   );
 }
 
+/**
+ * "Light the Candle": a lightning strike right overhead, a rush of air, and the camera moves into
+ * the graveyard (see components/experience.tsx for the shared stage).
+ */
 function Cta() {
+  const { go } = useScene();
+  const fired = useRef(false);
+
   const onClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
-    await ensureSound();
+    if (fired.current) return;
+    fired.current = true;
+    // Picture first: the strike and the camera move never wait for the audio to wake up.
+    const wasRunning = isSoundRunning();
     requestStrike(1);
-    if (SITE.appUrl) setTimeout(() => window.location.assign(SITE.appUrl), 1100);
+    playWhoosh(0);
+    setTimeout(() => go("graveyard"), 260);
+    // If this click is what woke the audio, the thunder for this strike follows a beat later.
+    if (!wasRunning) {
+      await ensureSound();
+      playThunder(1);
+      playWhoosh(0);
+    }
   };
 
   return (
     <motion.a
-      href={SITE.appUrl || "#"}
+      href={SCENE_PATH.graveyard}
       onClick={onClick}
       whileHover={{ scale: 1.04 }}
       whileTap={{ scale: 0.97 }}
@@ -105,15 +122,19 @@ function Cta() {
   );
 }
 
+/**
+ * The landing scene. The sky, storm and bats behind it belong to the shared backdrop
+ * (components/experience.tsx). When the visitor lights the candle, this scene exits: the copy falls
+ * away, the hand sinks back into its grave, the tree pulls back and the camera pushes into the dark,
+ * while the logo flies up into the graveyard's top bar.
+ */
 export function Hero() {
   const launched = useLaunched();
 
   return (
-    <section className="hero relative isolate min-h-svh overflow-hidden bg-ground">
-      {/* Sky */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_75%_60%_at_50%_0%,#121831_0%,#090d22_45%,#040618_80%)]" />
-      <Lightning active={launched} />
-      <Haunting active={launched} />
+    <motion.section
+      className="hero absolute inset-x-0 top-0 isolate min-h-svh overflow-hidden"
+      exit={{ opacity: 0, transition: { delay: 0.55, duration: 0.8, ease: "easeIn" } }}>
       <div className="fog fog-back" aria-hidden />
 
       {/* Earth below the artwork when the copy runs longer than the scene (phones). */}
@@ -121,16 +142,23 @@ export function Hero() {
         className="ground-band absolute inset-x-0 bottom-0"
         initial={{ opacity: 0 }}
         animate={launched ? { opacity: 1 } : undefined}
+        exit={{ opacity: 0, transition: { duration: 0.9 } }}
         transition={{ duration: 1.2 }}
         aria-hidden
       />
 
       {/* The 1440×1024 design, always full width. */}
-      <div className="stage absolute left-1/2 -translate-x-1/2" aria-hidden>
+      {/* On exit the camera pushes in: the whole scene grows as it darkens. */}
+      <motion.div
+        className="stage absolute left-1/2 -translate-x-1/2"
+        style={{ transformOrigin: "50% 40%" }}
+        exit={{ scale: 1.22, transition: { duration: 1.4, ease: [0.4, 0, 0.2, 1] } }}
+        aria-hidden>
         <motion.div
           className="absolute top-0 left-0 w-[37.2%]"
           initial={{ opacity: 0, x: "-18%" }}
           animate={launched ? { opacity: 1, x: "0%" } : undefined}
+          exit={{ opacity: 0, x: "-30%", transition: { duration: 1.1, ease: "easeIn" } }}
           transition={{ delay: 0.15, duration: 1.6, ease: EASE }}>
           <Image src={treeImg} alt="" sizes="37vw" priority unoptimized className="scene-tree h-auto w-full select-none" draggable={false} />
         </motion.div>
@@ -139,6 +167,7 @@ export function Hero() {
           className="absolute top-[15.6%] left-0 w-full"
           initial={{ opacity: 0, y: "12%" }}
           animate={launched ? { opacity: 1, y: "0%" } : undefined}
+          exit={{ opacity: 0, y: "18%", transition: { delay: 0.2, duration: 1.1, ease: "easeIn" } }}
           transition={{ duration: 1.4, ease: EASE }}>
           <Image src={graveyardImg} alt="" sizes="100vw" priority unoptimized className="scene-ground h-auto w-full select-none" draggable={false} />
         </motion.div>
@@ -149,7 +178,7 @@ export function Hero() {
 
         <PumpkinGlow className="top-[56.5%] left-[7%] w-[17%]" delay={0.9} />
         <PumpkinGlow className="top-[52.5%] left-[86.5%] w-[17%]" delay={1.05} />
-      </div>
+      </motion.div>
 
       <div className="fog fog-front" aria-hidden />
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_90%_80%_at_50%_45%,transparent_55%,rgba(1,2,8,0.8))]" aria-hidden />
@@ -170,13 +199,6 @@ export function Hero() {
         </Rise>
       </div>
 
-      <motion.div
-        className="fixed right-4 bottom-4 z-50 sm:right-6 sm:bottom-6"
-        initial={{ opacity: 0 }}
-        animate={launched ? { opacity: 1 } : undefined}
-        transition={{ delay: 2, duration: 0.8 }}>
-        <SoundToggle />
-      </motion.div>
-    </section>
+    </motion.section>
   );
 }

@@ -1,12 +1,5 @@
-import { Hero } from "@/components/hero";
-import { LaunchProvider } from "@/components/launch";
+import { Experience } from "@/components/experience";
 
 export default function Home() {
-  return (
-    <LaunchProvider>
-      <main>
-        <Hero />
-      </main>
-    </LaunchProvider>
-  );
+  return <Experience initial="landing" />;
 }
