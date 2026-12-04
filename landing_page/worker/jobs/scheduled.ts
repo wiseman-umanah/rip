@@ -8,6 +8,7 @@ import { canSpend, createBudget, spend } from "./budget";
 import { runDiscoveryStep } from "./discovery";
 import { runPendingStep } from "./pending";
 import { runRescanStep, type StepResult } from "./rescan";
+import { runVerificationPoll } from "./verify-poll";
 import { WEIGHTS } from "./weights";
 
 export type StopReason = "request_limit" | "rate_limited" | "reserve" | "no_work" | "no_credentials";
@@ -83,11 +84,20 @@ async function finish(summary: ScanSummary, scan?: { saveRateLimits(force?: bool
   return summary;
 }
 
-/** The Worker's `scheduled()` export. */
+export const SCAN_CRON = "*/10 * * * *";
+export const POLL_CRON = "5-55/10 * * * *";
+
+/** The Worker's `scheduled()` export: the scan on the tens, the verification poll five minutes later. */
 export async function scheduled(
-  _controller: ScheduledController,
+  controller: ScheduledController,
   env: Bindings,
   ctx: ExecutionContext,
 ): Promise<void> {
-  ctx.waitUntil(runScan(env).then(() => undefined));
+  if (controller.cron === SCAN_CRON) {
+    ctx.waitUntil(runScan(env).then(() => undefined));
+  } else if (controller.cron === POLL_CRON) {
+    ctx.waitUntil(runVerificationPoll(env).then(() => undefined));
+  } else {
+    console.error("unknown cron", controller.cron);
+  }
 }

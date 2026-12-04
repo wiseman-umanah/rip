@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion, useAnimate } from "motion/react";
 import Image, { type StaticImageData } from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import ghost1Img from "@/assets/ghost1.webp";
 import candleImg from "@/assets/perks/candle.webp";
@@ -13,7 +13,7 @@ import { useScene } from "@/components/scene";
 import { useSoul } from "@/lib/api/use-soul";
 import { AVATARS } from "@/lib/avatars";
 import { cn } from "@/lib/cn";
-import { NOTICES, type Notice } from "@/lib/notifications";
+import { NOTICE_ICON as KIND_ICON, timeAgo, useNotifications, type Notification } from "@/lib/notifications";
 import { playBellToll, playWhoosh } from "@/lib/sound";
 import { useStartSignIn } from "@/lib/start-sign-in";
 
@@ -31,12 +31,17 @@ function BellIcon({ className }: { className?: string }) {
   );
 }
 
-const NOTICE_ICON: Record<Exclude<Notice["icon"], "bell">, StaticImageData> = { banshee: ghost1Img, candle: candleImg, raven: ravenImg };
+const NOTICE_ICON: Record<"banshee" | "candle" | "raven", StaticImageData> = { banshee: ghost1Img, candle: candleImg, raven: ravenImg };
 
 /** The notification list: unrolls like a scroll beneath the bell. */
-function Notifications({ onClose }: { onClose: () => void }) {
+function Notifications({ items, onClose, onSeen }: { items: Notification[]; onClose: () => void; onSeen: () => void }) {
   const { openGrave } = useScene();
   const ref = useRef<HTMLDivElement>(null);
+  // What was unread when the list opened keeps its glow while it's open, even after it is marked read.
+  const [fresh] = useState(() => new Set(items.filter((n) => !n.read).map((n) => n.id)));
+  useEffect(() => {
+    onSeen();
+  }, [onSeen]);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -65,15 +70,16 @@ function Notifications({ onClose }: { onClose: () => void }) {
       transition={{ duration: 0.55, ease: EASE }}>
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
         <p className="font-mono text-xs tracking-[0.2em] text-[#8fa3e8] uppercase">Whispers from the dark</p>
-        <span className="rounded-full bg-ember/15 px-2 py-0.5 font-mono text-[11px] text-ember">{NOTICES.length} new</span>
+        {fresh.size > 0 && <span className="rounded-full bg-ember/15 px-2 py-0.5 font-mono text-[11px] text-ember">{fresh.size} new</span>}
       </div>
-      <ul>
-        {NOTICES.map((n, i) => (
+      {items.length === 0 && <p className="px-5 py-6 text-[13px] text-white/50">The dead are quiet. Nothing has stirred yet.</p>}
+      <ul className="max-h-[min(70vh,520px)] overflow-y-auto">
+        {items.map((n, i) => (
           <motion.li
             key={n.id}
             initial={{ opacity: 0, x: 16 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: 0.15 + i * 0.07, duration: 0.4, ease: EASE }}>
+            transition={{ delay: 0.15 + Math.min(i, 8) * 0.07, duration: 0.4, ease: EASE }}>
             <button
               type="button"
               disabled={!n.graveId}
@@ -82,18 +88,27 @@ function Notifications({ onClose }: { onClose: () => void }) {
                 onClose();
                 openGrave(n.graveId);
               }}
-              className="flex w-full gap-3 border-b border-white/5 px-5 py-3.5 text-left transition-colors last:border-0 enabled:hover:bg-white/[0.04]">
+              className={cn(
+                "flex w-full gap-3 border-b border-white/5 px-5 py-3.5 text-left transition-colors last:border-0 enabled:hover:bg-white/[0.04]",
+                fresh.has(n.id) && "bg-ember/[0.06]",
+              )}>
               <span className="relative mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-white/[0.04]" aria-hidden>
-                {n.icon === "bell" ? (
+                {KIND_ICON[n.kind] === "bell" ? (
                   <BellIcon className="size-4 text-ember" />
                 ) : (
-                  <Image src={NOTICE_ICON[n.icon]} alt="" sizes="28px" unoptimized className="h-7 w-auto object-contain" />
+                  <Image
+                    src={NOTICE_ICON[KIND_ICON[n.kind] as "banshee" | "candle" | "raven"]}
+                    alt=""
+                    sizes="28px"
+                    unoptimized
+                    className="h-7 w-auto object-contain"
+                  />
                 )}
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-white">{n.title}</span>
                 <span className="mt-0.5 block text-[13px] leading-snug text-white/55">{n.body}</span>
-                <span className="mt-1 block font-mono text-[11px] text-white/35">{n.when}</span>
+                <span className="mt-1 block font-mono text-[11px] text-white/35">{timeAgo(n.createdAt)}</span>
               </span>
             </button>
           </motion.li>
@@ -104,7 +119,7 @@ function Notifications({ onClose }: { onClose: () => void }) {
 }
 
 /** The pill's bell: tolls and swings when pressed, and swings once on arrival. */
-function Bell({ delay, seen, open, onRing }: { delay: number; seen: boolean; open: boolean; onRing: () => void }) {
+function Bell({ delay, unread, open, onRing }: { delay: number; unread: number; open: boolean; onRing: () => void }) {
   const [bellScope, animateBell] = useAnimate();
 
   const ring = () => {
@@ -119,7 +134,7 @@ function Bell({ delay, seen, open, onRing }: { delay: number; seen: boolean; ope
     <button
       type="button"
       onClick={ring}
-      aria-label={`Notifications${seen ? "" : `, ${NOTICES.length} new`}`}
+      aria-label={`Notifications${unread > 0 ? `, ${unread} new` : ""}`}
       aria-expanded={open}
       className="relative grid size-10 place-items-center rounded-full border border-ember/70 bg-ember/10 text-ember transition-colors hover:bg-ember/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember">
       <motion.span
@@ -132,7 +147,7 @@ function Bell({ delay, seen, open, onRing }: { delay: number; seen: boolean; ope
         transition={{ delay: delay + 0.6, duration: 1.4 }}>
         <BellIcon className="size-4" />
       </motion.span>
-      {!seen && <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-[#e5372b] ring-2 ring-[#05071a]" aria-hidden />}
+      {unread > 0 && <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-[#e5372b] ring-2 ring-[#05071a]" aria-hidden />}
     </button>
   );
 }
@@ -141,14 +156,14 @@ function Bell({ delay, seen, open, onRing }: { delay: number; seen: boolean; ope
 function SoulPill({
   delay,
   soul,
-  seen,
+  unread,
   open,
   onRing,
   onSignOut,
 }: {
   delay: number;
   soul: { name: string; login: string; avatarIndex: number };
-  seen: boolean;
+  unread: number;
   open: boolean;
   onRing: () => void;
   onSignOut: () => void;
@@ -157,7 +172,7 @@ function SoulPill({
 
   return (
     <>
-      <Bell delay={delay} seen={seen} open={open} onRing={onRing} />
+      <Bell delay={delay} unread={unread} open={open} onRing={onRing} />
 
       <button
         type="button"
@@ -234,7 +249,9 @@ function UserPill({ delay }: { delay: number }) {
   // After signing out, the signed-out pill arrives with the same entrance as the rest of the bar.
   const [justSignedOut, setJustSignedOut] = useState(false);
   const [open, setOpen] = useState(false);
-  const [seen, setSeen] = useState(false);
+  const notices = useNotifications();
+
+  const closeList = useCallback(() => setOpen(false), []);
 
   const signOut = () => {
     setJustSignedOut(true);
@@ -258,12 +275,9 @@ function UserPill({ delay }: { delay: number }) {
           <SoulPill
             delay={delay}
             soul={soul.soul}
-            seen={seen}
+            unread={notices.unread}
             open={open}
-            onRing={() => {
-              setSeen(true);
-              setOpen((o) => !o);
-            }}
+            onRing={() => setOpen((o) => !o)}
             onSignOut={signOut}
           />
         )}
@@ -278,7 +292,9 @@ function UserPill({ delay }: { delay: number }) {
           </motion.div>
         )}
       </div>
-      <AnimatePresence>{soul.status === "signed-in" && open && <Notifications onClose={() => setOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {soul.status === "signed-in" && open && <Notifications items={notices.notifications} onClose={closeList} onSeen={notices.markRead} />}
+      </AnimatePresence>
     </motion.div>
   );
 }

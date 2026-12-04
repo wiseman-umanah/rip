@@ -20,6 +20,7 @@ import { parseStoredSignals } from "../jobs/signals";
 import { toDetails, toSummary } from "../lib/grave-view";
 import { openGithub } from "../lib/github-access";
 import { jsonError } from "../middleware/require-soul";
+import { hasRising, listed } from "../lib/listed";
 
 export const gravesRoutes = new Hono<AppEnv>();
 
@@ -38,7 +39,7 @@ gravesRoutes.get("/graves", async (c) => {
   if (cursor !== undefined && !position) return c.json(jsonError("bad_request", "Invalid cursor."), 400);
 
   // Filters shared by the list and the totals. The cursor is applied to the list only.
-  const filters: SQL[] = [eq(graves.status, "active")];
+  const filters: SQL[] = [listed];
   const text = query?.trim();
   if (text) {
     // instr() on lower-cased text is a literal, case-insensitive substring match: `%`, `_` and `\` need no
@@ -65,9 +66,9 @@ gravesRoutes.get("/graves", async (c) => {
     : undefined;
 
   const db = getDb(c.env.DB);
-  const [rows, [counts], [all]] = await db.batch([
+  const [rows, [counts], [all], [risen]] = await db.batch([
     db
-      .select()
+      .select({ grave: graves, risen: sql<number>`${hasRising}` })
       .from(graves)
       .where(and(...filters, after))
       .orderBy(desc(graves.score), desc(graves.stars), asc(graves.id))
@@ -79,21 +80,22 @@ gravesRoutes.get("/graves", async (c) => {
       })
       .from(graves)
       .where(and(...filters)),
-    db.select({ all: sql<number>`count(*)` }).from(graves).where(eq(graves.status, "active")),
+    db.select({ all: sql<number>`count(*)` }).from(graves).where(listed),
+    // Independent of the search and the filters, like `all`.
+    db.select({ risen: sql<number>`count(*)` }).from(graves).where(and(listed, hasRising)),
   ]);
 
   const page = rows.slice(0, limit);
-  const last = page[page.length - 1];
+  const last = page[page.length - 1]?.grave;
   const body = GraveListResponseSchema.parse({
-    graves: page.map(toSummary),
+    graves: page.map((row) => toSummary(row.grave, Number(row.risen) === 1)),
     nextCursor:
       rows.length > limit && last ? encodeCursor({ score: last.score ?? 0, stars: last.stars, id: last.id }) : null,
     totals: {
       matching: Number(counts?.matching ?? 0),
       all: Number(all?.all ?? 0),
       banshees: Number(counts?.banshees ?? 0),
-      // Risen is set in phase 3.
-      risen: 0,
+      risen: Number(risen?.risen ?? 0),
     },
   });
   withCache(c);
@@ -105,12 +107,13 @@ gravesRoutes.get("/graves/:id", async (c) => {
   if (!param.success) return c.json(jsonError("bad_request", "Invalid grave id."), 400);
 
   const db = getDb(c.env.DB);
-  const [row] = await db
-    .select()
+  const [found] = await db
+    .select({ grave: graves, risen: sql<number>`${hasRising}` })
     .from(graves)
-    .where(and(eq(graves.id, param.data.id), eq(graves.status, "active")))
+    .where(and(eq(graves.id, param.data.id), listed))
     .limit(1);
-  if (!row) return c.json(jsonError("not_found", "No such grave."), 404);
+  if (!found) return c.json(jsonError("not_found", "No such grave."), 404);
+  const row = found.grave;
 
   const signals = parseStoredSignals(row.signals);
   if (!signals) return c.json(jsonError("not_found", "No such grave."), 404);
@@ -143,6 +146,7 @@ gravesRoutes.get("/graves/:id", async (c) => {
     row,
     { nodes, available: built !== null, truncated: built?.truncated ?? false },
     new Date(),
+    Number(found.risen) === 1,
   );
   if (!details) return c.json(jsonError("not_found", "No such grave."), 404);
   withCache(c);

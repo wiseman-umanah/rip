@@ -1,0 +1,45 @@
+# Lint, type check, tests and build for every push and pull request (phase 5).
+# Deploys are not done here: Cloudflare Workers Builds deploys from GitHub (see landing_page/README.md).
+name: CI
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: landing_page
+    steps:
+      - uses: actions/checkout@v4
+
+      # pnpm's version comes from "packageManager" in landing_page/package.json.
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: landing_page/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: landing_page/.node-version
+          cache: pnpm
+          cache-dependency-path: landing_page/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: npx tsc --noEmit
+      # Worker tests run inside workerd through @cloudflare/vitest-plugin; no Cloudflare account is needed.
+      - run: pnpm test
+      - run: pnpm build
+        env:
+          NEXT_PUBLIC_SITE_URL: https://rip.wisemanumanah.workers.dev

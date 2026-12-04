@@ -13,6 +13,10 @@ GitHub, real progress, perks and notifications. The frontend experience stays ex
    committed. Problems go back to Kiro as a fix run.
 6. **Owner checkpoint** — the owner tries it, then commits.
 
+> From phase 3 task 10 on, the Owner moved the build from Kiro to Claude Code (Kiro was too slow). Phases 4 and 5
+> were built the same way, from their briefs, with a short design and task record in `.kiro/specs/`. The specs stay
+> in `.kiro/` as the record, and the same verify gate (`scripts/verify.sh`) runs after every batch.
+
 Kiro reads `.kiro/steering/` (product, tech, structure, house rules) on every run. Every run is logged in
 `.kiro/runs/` (git-ignored).
 
@@ -22,9 +26,9 @@ Kiro reads `.kiro/steering/` (product, tech, structure, house rules) on every ru
 | --- | --- | --- | --- |
 | 1 | [Souls: sign-in & real users](../.kiro/specs/01-auth/brief.md) | Worker + `/api`, D1, GitHub App sign-in, sessions, stored avatar, real top bar & profile header, signed-out state | Implemented, awaiting Owner setup (GitHub App, D1, KV, secrets) |
 | 2 | [A real graveyard](../.kiro/specs/02-graveyard/brief.md) | Scanner cron, haunt scoring, cause of death, graves API, real file trees, server search | Implemented, awaiting Owner setup (App permissions, key, install, secrets, remote migration, live smoke check) |
-| 3 | [Real quests](../.kiro/specs/03-quests/brief.md) | Quest generation, claims, verification (API + webhooks), PR detection, rising | Brief ready |
-| 4 | [Progression](../.kiro/specs/04-progression/brief.md) | XP ledger, levels, perks, streaks, activity grid, notifications | Brief ready |
-| 5 | [Launch](../.kiro/specs/05-launch/brief.md) | Staging/prod, monitoring, rate limits, privacy & terms, tests, performance, domain | Brief ready |
+| 3 | [Real quests](../.kiro/specs/03-quests/brief.md) | Quest generation, claims, verification (API + webhooks), PR detection, rising | Implemented, awaiting Owner setup (App permissions, webhook + secret, Setup URL, remote migration 0002, end-to-end rehearsal) |
+| 4 | [Progression](../.kiro/specs/04-progression/brief.md) | XP ledger, levels, perks, streaks, activity grid, notifications | Implemented, awaiting Owner setup (remote migration 0003) |
+| 5 | [Launch](../.kiro/specs/05-launch/brief.md) | Staging/prod, monitoring, rate limits, privacy & terms, tests, performance, domain | Implemented, awaiting Owner steps (staging resources and App, Workers Builds branches, legal text review, error-report check, device test, domain) |
 
 ## Owner-only actions
 

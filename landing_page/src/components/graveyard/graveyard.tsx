@@ -6,7 +6,6 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { GraveCard } from "@/components/graveyard/grave-card";
 import { useScene } from "@/components/scene";
 import { useGravesStore } from "@/lib/graves-store";
-import { useProgress } from "@/lib/progress";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -95,7 +94,6 @@ function StatusLine({ text, start }: { text: string; start: number }) {
 export function Graveyard({ quick }: { quick: boolean }) {
   const reduceMotion = useReducedMotion();
   const { query, openGrave } = useScene();
-  const progress = useProgress();
   const [shift] = useState(quick ? 1.0 : 0);
   const at = (s: number) => Math.max(0, s - shift);
   const [introDone, setIntroDone] = useState(false);
@@ -125,13 +123,12 @@ export function Graveyard({ quick }: { quick: boolean }) {
 
   const waiting = graves.length === 0 && (status === "idle" || status === "loading");
   const failed = status === "error";
-  const risenHere = graves.filter((g) => progress.risen.includes(g.id)).length;
   const banshees = totals.banshees;
   const status_line = waiting
     ? "> summoning the restless…"
     : failed && graves.length === 0
       ? "> the spirits are silent"
-      : `> showing ${totals.matching}/${totals.all} spirits · ${banshees} banshee${banshees === 1 ? "" : "s"} · ${totals.risen + risenHere} risen`;
+      : `> showing ${totals.matching}/${totals.all} spirits · ${banshees} banshee${banshees === 1 ? "" : "s"} · ${totals.risen} risen`;
   const searched = params.query ?? "";
   const entrance = (y: number) => (reduceMotion ? { initial: false as const } : { initial: { opacity: 0, y }, animate: { opacity: 1, y: 0 } });
 
@@ -160,7 +157,7 @@ export function Graveyard({ quick }: { quick: boolean }) {
               transition={{ layout: { duration: 0.5, ease: EASE } }}>
               <GraveCard
                 grave={grave}
-                risen={progress.risen.includes(grave.id)}
+                risen={grave.risen}
                 delay={reduceMotion ? 0 : introDone ? Math.min((i % 20) * 0.05, 0.6) : at(T.cards) + i * 0.09}
                 onOpen={() => openGrave(grave.id)}
               />

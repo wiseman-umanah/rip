@@ -1,3 +1,5 @@
+import { QUEST_XP } from "../../shared/quest-xp";
+
 // Every number and phrase that shapes a haunt score lives here, so tuning touches one file.
 // The numbers in the README's request budget table must match these constants.
 export const WEIGHTS = {
@@ -34,3 +36,27 @@ export const WEIGHTS = {
 };
 
 export type Weights = typeof WEIGHTS;
+
+// Phase 3 (quests). The README's request budget table reads these numbers.
+export const QUEST_LIMITS = {
+  /** Dependencies the Quest_Generator inspects for one grave. */
+  questDependencyCap: 15,
+  /** A second check request inside this window answers from the last result. */
+  throttleWindowSeconds: 30,
+  /** The cron polls claims whose branch was active in this many days. */
+  pollWindowDays: 60,
+  /** A grave polled for one soul is not polled again for another inside this many hours. */
+  groupRevisitHours: 6,
+  /** Claims a soul may hold in progress at once. */
+  claimLimit: 20,
+  /** XP of one verified quest; the rising amounts live beside it in shared/quest-xp.ts. */
+  questXp: QUEST_XP,
+  /** Open issues older than this many days count as stale for issue_triage. */
+  staleIssueDays: 30,
+  eventTextMax: 200,
+  eventsPerClaim: 200,
+  eventsReturned: 100,
+  webhookMaxBytes: 1_048_576,
+  deliveryRetentionDays: 7,
+  generationFailureCacheSeconds: 60,
+};

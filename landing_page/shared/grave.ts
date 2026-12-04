@@ -18,6 +18,8 @@ export const GraveSummarySchema = z.object({
   causeOfDeath: z.string(),
   score: z.number().int().min(0).max(100),
   tier: TierSchema,
+  // At least one soul raised this grave. Stays listed as RISEN.
+  risen: z.boolean(),
 });
 
 export const GraveListResponseSchema = z.object({

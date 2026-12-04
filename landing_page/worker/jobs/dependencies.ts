@@ -1,4 +1,4 @@
-import type { RegistryClient, RegistryFailure } from "../github/registry-client";
+import { hasAdvisory, type RegistryClient, type RegistryFailure } from "../github/registry-client";
 import { pickExactVersion, type Dependency } from "./manifest-parser";
 import { WEIGHTS } from "./weights";
 
@@ -44,6 +44,6 @@ export async function inspectDependencies(
   });
   const osv = await registry.queryOsvBatch(queries);
   if (!osv.ok) return osv;
-  report.vulnerable = osv.value.filter(Boolean).length;
+  report.vulnerable = osv.value.filter(hasAdvisory).length;
   return { ok: true, value: report };
 }

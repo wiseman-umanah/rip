@@ -8,6 +8,7 @@ import graveyardImg from "@/assets/graveyard.webp";
 import handImg from "@/assets/hand.webp";
 import treeImg from "@/assets/tree.webp";
 import { useLaunched } from "@/components/launch";
+import { LegalLinks } from "@/components/legal-page";
 import { RevenantLogo } from "@/components/revenant-logo";
 import { SCENE_PATH, useScene } from "@/components/scene";
 import { useSoul, type SoulState } from "@/lib/api/use-soul";
@@ -226,6 +227,9 @@ export function Hero() {
         </Rise>
         <Rise delay={1.5} className="mt-8">
           <Cta />
+        </Rise>
+        <Rise delay={1.8} className="mt-6">
+          <LegalLinks className="font-mono text-[11px] tracking-[0.08em] text-white/40" />
         </Rise>
       </div>
 

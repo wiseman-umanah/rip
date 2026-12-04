@@ -1,77 +1,66 @@
+"use client";
+
 /**
- * Quest progress for this visit: which quests are fixed, which graves have risen, and the perks
- * they earn. Kept in memory (it resets on reload) until the backend owns it.
+ * The signed-in soul's progress, as the server's XP ledger knows it (`GET /api/me/profile`): XP, level and rank,
+ * streak, the activity grid, perks earned and the graves they're tending. Nothing in the browser computes or
+ * changes any of it. The panel calls `refreshProgress()` when it sees a new verification or rising, and a perk
+ * the server newly lists is what fires the "Perk unlocked" toast.
  */
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
-import { USER } from "@/lib/user";
+import type { PerkId, ProfileResponse } from "../../shared/progression";
+import { getProfile } from "@/lib/api/profile";
+import { useSoul } from "@/lib/api/use-soul";
 
-export type PerkId = "first-candle" | "grave-digger" | "first-light" | "banshee-hushed" | "midnight-shift" | "spirit-guide";
+export type { PerkId };
 
-type State = {
-  /** graveId → which of its four quests are fixed */
-  quests: Record<string, boolean[]>;
-  risen: string[];
-  /** graveIds of risen graves that were banshees */
-  hushed: string[];
-  midnight: boolean;
-  /** Fixed-quest timestamps this session, for the activity grid. */
-  log: number[];
-};
+export type ProgressState = { status: "idle" | "loading" | "loaded"; profile: ProfileResponse | null };
 
-let state: State = { quests: {}, risen: [], hushed: [], midnight: false, log: [] };
+const EMPTY: ProgressState = { status: "idle", profile: null };
+
+let state: ProgressState = EMPTY;
+let inFlight: Promise<void> | null = null;
 const subs = new Set<() => void>();
-const set = (next: State) => {
+const set = (next: ProgressState) => {
   state = next;
   subs.forEach((f) => f());
 };
 
-export function questsFor(graveId: string) {
-  return state.quests[graveId] ?? [false, false, false, false];
+/** Asks the server again. A failure keeps whatever was known before. */
+export function refreshProgress(): Promise<void> {
+  if (inFlight) return inFlight;
+  if (state.status === "idle") set({ ...state, status: "loading" });
+  inFlight = getProfile()
+    .then(
+      (profile) => set({ status: "loaded", profile }),
+      () => set({ ...state, status: state.status === "loading" ? "idle" : state.status }),
+    )
+    .finally(() => {
+      inFlight = null;
+    });
+  return inFlight;
 }
 
-/** Fix (or un-fix) a quest. Returns any perks this newly earned. */
-export function toggleQuest(graveId: string, index: number): PerkId[] {
-  const before = earnedPerks();
-  const q = [...questsFor(graveId)];
-  q[index] = !q[index];
-  const hour = new Date().getHours();
-  set({
-    ...state,
-    quests: { ...state.quests, [graveId]: q },
-    midnight: state.midnight || (q[index] && hour < 5),
-    log: q[index] ? [...state.log, Date.now()] : state.log,
-  });
-  return earnedPerks().filter((p) => !before.includes(p));
+/** Signed out: hold nothing. */
+export function clearProgress() {
+  if (state !== EMPTY) set(EMPTY);
 }
 
-/** Push & merge: the grave rises. Returns any perks this newly earned. */
-export function resurrect(graveId: string, wasBanshee: boolean): PerkId[] {
-  if (state.risen.includes(graveId)) return [];
-  const before = earnedPerks();
-  set({
-    ...state,
-    risen: [...state.risen, graveId],
-    hushed: wasBanshee ? [...state.hushed, graveId] : state.hushed,
-  });
-  return earnedPerks().filter((p) => !before.includes(p));
+/** Test helper. */
+export function resetProgressForTests() {
+  state = EMPTY;
+  inFlight = null;
+  subs.clear();
 }
 
-export function questsFixed() {
-  return USER.pastQuests + Object.values(state.quests).reduce((n, q) => n + q.filter(Boolean).length, 0);
+/** The perks the server says this soul holds, in the order they were earned. */
+export function earnedPerks(s: ProgressState = state): PerkId[] {
+  return (s.profile?.perks ?? []).map((p) => p.id);
 }
 
-export function earnedPerks(): PerkId[] {
-  const fixed = questsFixed();
-  const risen = state.risen.length;
-  const out: PerkId[] = [];
-  if (fixed >= 1) out.push("first-candle");
-  if (fixed >= 3) out.push("grave-digger");
-  if (risen >= 1) out.push("first-light");
-  if (state.hushed.length >= 1) out.push("banshee-hushed");
-  if (state.midnight) out.push("midnight-shift");
-  if (risen >= 3) out.push("spirit-guide");
-  return out;
+/** Graves this soul has raised. */
+export function risenGraves(s: ProgressState = state): string[] {
+  return (s.profile?.tending ?? []).filter((t) => t.risen).map((t) => t.graveId);
 }
 
 const subscribe = (f: () => void) => {
@@ -81,11 +70,17 @@ const subscribe = (f: () => void) => {
   };
 };
 
-/** Re-renders when progress changes. Returns the raw state; use the helpers above to read it. */
-export function useProgress() {
-  return useSyncExternalStore(
+/** The soul's progress. Loads it once a soul is signed in, and forgets it on sign-out. */
+export function useProgress(): ProgressState {
+  const soul = useSoul();
+  const current = useSyncExternalStore(
     subscribe,
     () => state,
-    () => state,
+    () => EMPTY,
   );
+  useEffect(() => {
+    if (soul.status === "signed-in" && state.status === "idle") void refreshProgress();
+    if (soul.status === "signed-out") clearProgress();
+  }, [soul.status]);
+  return current;
 }

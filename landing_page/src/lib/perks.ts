@@ -6,7 +6,7 @@ import candleImg from "@/assets/perks/candle.webp";
 import ravenImg from "@/assets/perks/raven.webp";
 import skullImg from "@/assets/perks/skull.webp";
 import witchHatImg from "@/assets/perks/witch_hat.webp";
-import type { PerkId } from "@/lib/progress";
+import type { PerkId } from "../../shared/progression";
 
 /** The six perks, as in perk_row.png. Rules live in lib/progress.ts (`earnedPerks`). */
 export const PERKS: Array<{ id: PerkId; name: string; how: string; image: StaticImageData; glow: string }> = [

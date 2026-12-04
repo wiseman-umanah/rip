@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getGravesState, loadMore, prefetchFirstPage, resetGravesStoreForTests, retry, search } from "./graves-store";
 
 function summary(id: string, score = 40) {
-  return { id, name: id, owner: "o", language: "Go", born: 2020, died: 2021, lastCommit: "2021-01-01", stars: 1, causeOfDeath: "x", score, tier: "restless" };
+  return { id, name: id, owner: "o", language: "Go", born: 2020, died: 2021, lastCommit: "2021-01-01", stars: 1, causeOfDeath: "x", score, tier: "restless", risen: false };
 }
 function page(ids: string[], nextCursor: string | null = null) {
   return { graves: ids.map((i) => summary(i)), nextCursor, totals: { matching: ids.length, all: 9, banshees: 0, risen: 0 } };

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { graves } from "../db/schema";
+import { claims, graves, notifications, quests } from "../db/schema";
+import { insertUser } from "../test/helpers";
 import { json } from "../test/mock-fetch";
 import { DAY, NOW, db, humanCommit, insertGrave, makeDeps, repoJson, resetScanTables, rowById, scanRoutes } from "../test/scan-fixtures";
 import { runPendingStep } from "./pending";
@@ -30,6 +31,33 @@ describe("Rescan_Job", () => {
     expect(grave.status).toBe("active");
     const { deps } = makeDeps([]);
     expect(await runRescanStep(deps)).toBeNull();
+  });
+
+  it("tells the souls digging on a grave when a rescan finds more open issues (a banshee wails)", async () => {
+    const grave = await dueGrave();
+    const user = await insertUser({ login: "digger", githubId: 4242 });
+    const [quest] = await db()
+      .insert(quests)
+      .values({ graveId: grave.id, type: "issue_triage", identity: "triage", params: "{}", xp: 24, createdAt: NOW })
+      .returning();
+    await db().insert(claims).values({ questId: quest!.id, userId: user.id, status: "in_progress", claimedAt: NOW });
+    const { deps } = makeDeps(scanRoutes({ repo: repoJson({ open_issues_count: grave.openIssuesCount + 3 }) }));
+    expect((await runRescanStep(deps))?.outcome).toBe("scored");
+    const notes = await db().select().from(notifications);
+    expect(notes.map((n) => [n.userId, n.kind, n.body])).toEqual([[user.id, "banshee", "3 more open issues since the last look. It's getting louder."]]);
+  });
+
+  it("stays quiet when the issue count did not grow", async () => {
+    const grave = await dueGrave();
+    const user = await insertUser({ login: "digger", githubId: 4242 });
+    const [quest] = await db()
+      .insert(quests)
+      .values({ graveId: grave.id, type: "issue_triage", identity: "triage", params: "{}", xp: 24, createdAt: NOW })
+      .returning();
+    await db().insert(claims).values({ questId: quest!.id, userId: user.id, status: "in_progress", claimedAt: NOW });
+    const { deps } = makeDeps(scanRoutes());
+    await runRescanStep(deps);
+    expect(await db().select().from(notifications)).toHaveLength(0);
   });
 
   it("picks the longest overdue grave first", async () => {

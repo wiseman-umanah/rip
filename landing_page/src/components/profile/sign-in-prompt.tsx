@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
+import Link from "next/link";
 
 import { GithubMark } from "@/components/github-mark";
 import { useStartSignIn } from "@/lib/start-sign-in";
@@ -36,6 +37,17 @@ export function SignInPrompt({ delay, error }: { delay: number; error: boolean }
         <GithubMark className="size-4" />
         Sign in with GitHub
       </button>
+      <p className="font-mono text-[11px] text-white/40">
+        By signing in you accept the{" "}
+        <Link href="/terms" className="underline underline-offset-2 hover:text-ember">
+          terms
+        </Link>{" "}
+        and the{" "}
+        <Link href="/privacy" className="underline underline-offset-2 hover:text-ember">
+          privacy policy
+        </Link>
+        .
+      </p>
     </motion.section>
   );
 }

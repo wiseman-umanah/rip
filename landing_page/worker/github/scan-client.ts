@@ -31,6 +31,7 @@ const RepoFields = {
   fork: z.boolean(),
   is_template: z.boolean().optional(),
   private: z.boolean().optional(),
+  parent: z.object({ full_name: z.string().min(1) }).nullish(),
 };
 const RepoSchema = z.object(RepoFields);
 const SearchSchema = z.object({
@@ -56,6 +57,47 @@ const StatusSchema = z.object({ state: z.string(), total_count: z.number().int()
 const TreeSchema = z.object({
   tree: z.array(z.object({ path: z.string(), type: z.string() })),
   truncated: z.boolean().optional(),
+});
+// Phase 3 reads. Same rule as above: name only the fields that are used.
+const StaleIssuesSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    created_at: z.string(),
+    comments: z.number().int().nonnegative(),
+    pull_request: z.unknown().optional(),
+  }),
+);
+const CheckEntriesRunsSchema = z.object({
+  total_count: z.number().int().nonnegative(),
+  check_runs: z.array(z.object({ name: z.string(), status: z.string().nullish(), conclusion: z.string().nullable() })),
+});
+const CheckEntriesStatusSchema = z.object({
+  statuses: z.array(z.object({ context: z.string(), state: z.string() })),
+});
+const CompareSchema = z.object({
+  status: z.string(),
+  ahead_by: z.number().int().nonnegative(),
+  commits: z.array(z.object({ sha: z.string().min(1), commit: z.object({ message: z.string() }) })),
+});
+const PullsSchema = z.array(
+  z.object({
+    number: z.number().int().positive(),
+    html_url: z.string(),
+    state: z.string(),
+    merged_at: z.string().nullable(),
+    created_at: z.string(),
+    body: z.string().nullable(),
+    head: z.object({ repo: z.object({ full_name: z.string() }).nullable() }),
+    base: z.object({ ref: z.string() }),
+  }),
+);
+const ReleasesSchema = z.array(z.object({ created_at: z.string().nullable(), draft: z.boolean().optional() }));
+const TagsSchema = z.array(z.object({ commit: z.object({ sha: z.string().min(1) }) }));
+const CommitDateSchema = z.object({
+  commit: z.object({
+    committer: z.object({ date: z.string() }).nullish(),
+    author: z.object({ date: z.string() }).nullish(),
+  }),
 });
 const EtagEntrySchema = z.object({ etag: z.string().min(1), body: z.unknown() });
 const RateStateSchema = z.record(
@@ -84,11 +126,36 @@ export type RepoInfo = {
   fork: boolean;
   isTemplate: boolean;
   isPrivate: boolean;
+  /** `owner/name` of the repository this one was forked from, null for a source repository. */
+  parentFullName: string | null;
 };
 
 export type CommitEntry = CommitSummary & { sha: string };
 export type OpenItem = { createdAt: Date; comments: number };
 export type TreeEntry = { path: string; type: "blob" | "tree" };
+export type OpenIssue = { number: number; createdAt: Date; comments: number };
+export type CheckEntries = {
+  checkRuns: { name: string; status: string | null; conclusion: string | null }[];
+  statuses: { context: string; state: string }[];
+};
+export type Comparison = {
+  status: string;
+  aheadBy: number;
+  /** Tip of the compared branch. Null when there are more commits than one page holds. */
+  headSha: string | null;
+  /** Messages of the commits the branch has and the base does not (oldest first, one page). */
+  commitMessages: string[];
+};
+export type PullRequestInfo = {
+  number: number;
+  url: string;
+  state: "open" | "closed" | "merged";
+  mergedAt: Date | null;
+  createdAt: Date;
+  body: string | null;
+  headRepoFullName: string | null;
+  baseRef: string;
+};
 export type SearchPage = { totalCount: number; items: RepoInfo[] };
 
 type RateEntry = { limit: number; remaining: number; resetAt: number };
@@ -115,8 +182,18 @@ export type ScanClient = {
   getRecentCommits(ref: RepoRef): Promise<ScanResult<CommitEntry[]>>;
   getCheckRunsAndStatus(ref: RepoRef, sha: string): Promise<ScanResult<CiState>>;
   getOldestOpenItems(ref: RepoRef): Promise<ScanResult<OpenItem[]>>;
-  /** null when the file does not exist. */
-  getFileContent(ref: RepoRef, path: string): Promise<ScanResult<string | null>>;
+  /** null when the file does not exist. `branch` reads another branch or ref; none reads the default branch. */
+  getFileContent(ref: RepoRef, path: string, options?: { branch?: string }): Promise<ScanResult<string | null>>;
+  /** Open issues (not pull requests), oldest first, with their numbers. */
+  getOpenIssues(ref: RepoRef): Promise<ScanResult<OpenIssue[]>>;
+  /** Names and results of the check runs and commit statuses of `ref` (a sha or a branch). */
+  getCheckEntries(ref: RepoRef, gitRef: string): Promise<ScanResult<CheckEntries>>;
+  /** `<base>...<head>`, where head is `<forkOwner>:<branch>` for a fork. not_found: the branch does not exist. */
+  compareCommits(ref: RepoRef, base: string, head: string): Promise<ScanResult<Comparison>>;
+  /** Pull requests whose head is `<owner>:<branch>`, any state, newest first. */
+  getPullRequests(ref: RepoRef, options: { head: string }): Promise<ScanResult<PullRequestInfo[]>>;
+  /** True when a non-draft release, or else the newest tag, was created or committed after `since`. */
+  getReleasesAndTags(ref: RepoRef, since: Date): Promise<ScanResult<boolean>>;
   getTree(ref: RepoRef, branch: string): Promise<ScanResult<{ entries: TreeEntry[]; truncated: boolean }>>;
   searchRepositories(query: string, page: number, perPage: number): Promise<ScanResult<SearchPage>>;
 };
@@ -165,6 +242,7 @@ function mapRepo(raw: z.infer<typeof RepoSchema>): ScanResult<RepoInfo> {
       fork: raw.fork,
       isTemplate: raw.is_template ?? false,
       isPrivate: raw.private ?? false,
+      parentFullName: raw.parent?.full_name ?? null,
     },
   };
 }
@@ -198,6 +276,11 @@ export function createScanClient(options: ScanClientOptions): ScanClient {
     getCheckRunsAndStatus,
     getOldestOpenItems,
     getFileContent,
+    getOpenIssues,
+    getCheckEntries,
+    compareCommits,
+    getPullRequests,
+    getReleasesAndTags,
     getTree,
     searchRepositories,
   };
@@ -377,9 +460,14 @@ export function createScanClient(options: ScanClientOptions): ScanClient {
     return { ok: true, value: items };
   }
 
-  async function getFileContent(ref: RepoRef, path: string): Promise<ScanResult<string | null>> {
+  async function getFileContent(
+    ref: RepoRef,
+    path: string,
+    options: { branch?: string } = {},
+  ): Promise<ScanResult<string | null>> {
     const encoded = path.split("/").map(encodeURIComponent).join("/");
-    const raw = await fetchRaw(`${repoPath(ref)}/contents/${encoded}`, {
+    const at = options.branch === undefined ? "" : `?ref=${encodeURIComponent(options.branch)}`;
+    const raw = await fetchRaw(`${repoPath(ref)}/contents/${encoded}${at}`, {
       accept: "application/vnd.github.raw+json",
     });
     if ("ok" in raw) return raw.reason === "not_found" ? { ok: true, value: null } : raw;
@@ -389,6 +477,111 @@ export function createScanClient(options: ScanClientOptions): ScanClient {
     } catch {
       return failure("network");
     }
+  }
+
+  async function getOpenIssues(ref: RepoRef): Promise<ScanResult<OpenIssue[]>> {
+    // per_page differs from getOldestOpenItems on purpose: the two use different schemas, and the
+    // ETag cache is keyed by URL, so sharing a URL would hand one schema the other's trimmed body.
+    const result = await getJson(
+      `${repoPath(ref)}/issues?state=open&sort=created&direction=asc&per_page=50`,
+      StaleIssuesSchema,
+      { etag: true },
+    );
+    if (!result.ok) return result;
+    const issues: OpenIssue[] = [];
+    for (const item of result.value) {
+      const createdAt = new Date(item.created_at);
+      if (item.pull_request === undefined && !Number.isNaN(createdAt.getTime())) {
+        issues.push({ number: item.number, createdAt, comments: item.comments });
+      }
+    }
+    return { ok: true, value: issues };
+  }
+
+  async function getCheckEntries(ref: RepoRef, gitRef: string): Promise<ScanResult<CheckEntries>> {
+    const base = `${repoPath(ref)}/commits/${encodeURIComponent(gitRef)}`;
+    const runs = await getJson(`${base}/check-runs?per_page=100`, CheckEntriesRunsSchema, { etag: true });
+    if (!runs.ok) return runs;
+    const status = await getJson(`${base}/status`, CheckEntriesStatusSchema, { etag: true });
+    if (!status.ok) return status;
+    return {
+      ok: true,
+      value: {
+        checkRuns: runs.value.check_runs.map((r) => ({ name: r.name, status: r.status ?? null, conclusion: r.conclusion })),
+        statuses: status.value.statuses,
+      },
+    };
+  }
+
+  async function compareCommits(ref: RepoRef, base: string, head: string): Promise<ScanResult<Comparison>> {
+    // Branch names keep their slashes and the owner separator: GitHub reads `a...owner:resurrect/x` as written.
+    const part = (text: string) => text.split(/([/:])/).map((t) => (t === "/" || t === ":" ? t : encodeURIComponent(t))).join("");
+    const result = await getJson(
+      `${repoPath(ref)}/compare/${part(base)}...${part(head)}?per_page=100`,
+      CompareSchema,
+      { etag: true },
+    );
+    if (!result.ok) return result;
+    const { commits, ahead_by: aheadBy, status } = result.value;
+    return {
+      ok: true,
+      value: {
+        status,
+        aheadBy,
+        headSha: aheadBy > 0 && commits.length === aheadBy ? (commits[commits.length - 1]?.sha ?? null) : null,
+        commitMessages: commits.map((c) => c.commit.message),
+      },
+    };
+  }
+
+  async function getPullRequests(ref: RepoRef, options: { head: string }): Promise<ScanResult<PullRequestInfo[]>> {
+    const params = new URLSearchParams({
+      head: options.head,
+      state: "all",
+      sort: "created",
+      direction: "desc",
+      per_page: "30",
+    });
+    const result = await getJson(`${repoPath(ref)}/pulls?${params}`, PullsSchema, { etag: true });
+    if (!result.ok) return result;
+    const pulls: PullRequestInfo[] = [];
+    for (const raw of result.value) {
+      const createdAt = new Date(raw.created_at);
+      const mergedAt = raw.merged_at === null ? null : new Date(raw.merged_at);
+      if (Number.isNaN(createdAt.getTime()) || (mergedAt !== null && Number.isNaN(mergedAt.getTime()))) continue;
+      pulls.push({
+        number: raw.number,
+        url: raw.html_url,
+        // The list endpoint has no `merged` flag: a merge time is the proof.
+        state: mergedAt !== null ? "merged" : raw.state === "open" ? "open" : "closed",
+        mergedAt,
+        createdAt,
+        body: raw.body,
+        headRepoFullName: raw.head.repo?.full_name ?? null,
+        baseRef: raw.base.ref,
+      });
+    }
+    return { ok: true, value: pulls };
+  }
+
+  async function getReleasesAndTags(ref: RepoRef, since: Date): Promise<ScanResult<boolean>> {
+    const releases = await getJson(`${repoPath(ref)}/releases?per_page=10`, ReleasesSchema, { etag: true });
+    if (!releases.ok) return releases;
+    const released = releases.value.some((r) => {
+      const at = r.created_at ? new Date(r.created_at).getTime() : NaN;
+      return r.draft !== true && at > since.getTime();
+    });
+    if (released) return { ok: true, value: true };
+
+    // No release: the newest tag counts when its commit is newer than the first claim (one tag read, one commit read).
+    const tags = await getJson(`${repoPath(ref)}/tags?per_page=1`, TagsSchema, { etag: true });
+    if (!tags.ok) return tags;
+    const newest = tags.value[0];
+    if (!newest) return { ok: true, value: false };
+    const commit = await getJson(`${repoPath(ref)}/commits/${encodeURIComponent(newest.commit.sha)}`, CommitDateSchema);
+    if (!commit.ok) return commit;
+    const date = new Date(commit.value.commit.committer?.date ?? commit.value.commit.author?.date ?? "");
+    return { ok: true, value: date.getTime() > since.getTime() };
   }
 
   async function getTree(

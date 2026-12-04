@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loginUrl, logout } from "./auth";
 import { ApiError } from "./client";
 import { getMe } from "./me";
-import { resetSoulForTests, useSoul, type Soul } from "./use-soul";
+import { deleteAccount, resetSoulForTests, useSoul, type Soul } from "./use-soul";
 
 const ME = { id: 1, login: "ada", name: "Ada Lovelace", avatarIndex: 3 };
 
@@ -143,5 +143,26 @@ describe("useSoul", () => {
     fetchMock.mockRejectedValueOnce(new TypeError("offline"));
     await act(async () => seen.current?.logout());
     expect(seen.current?.status).toBe("signed-out");
+  });
+});
+
+describe("deleteAccount", () => {
+  it("sends DELETE /api/me and leaves the visitor signed out", async () => {
+    fetchMock.mockResolvedValueOnce(json(ME));
+    const seen = mount();
+    await settle();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await act(async () => deleteAccount());
+    expect(fetchMock.mock.calls.at(-1)).toEqual(["/api/me", expect.objectContaining({ method: "DELETE", credentials: "include" })]);
+    expect(seen.current?.status).toBe("signed-out");
+  });
+
+  it("throws and keeps the soul signed in when the server refuses", async () => {
+    fetchMock.mockResolvedValueOnce(json(ME));
+    const seen = mount();
+    await settle();
+    fetchMock.mockResolvedValueOnce(json({ error: { code: "forbidden" } }, 403));
+    await expect(deleteAccount()).rejects.toBeInstanceOf(ApiError);
+    expect(seen.current?.status).toBe("signed-in");
   });
 });

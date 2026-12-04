@@ -5,16 +5,20 @@ import Image from "next/image";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import profileCoverImg from "@/assets/profile-cover.webp";
+import { DeleteAccount } from "@/components/profile/delete-account";
 import { SignInPrompt } from "@/components/profile/sign-in-prompt";
 import { useScene } from "@/components/scene";
 import { useSoul } from "@/lib/api/use-soul";
 import { AVATARS } from "@/lib/avatars";
 import { cn } from "@/lib/cn";
 import { PERKS } from "@/lib/perks";
-import { earnedPerks, questsFixed, questsFor, useProgress } from "@/lib/progress";
+import { earnedPerks, useProgress } from "@/lib/progress";
+import { getGrave } from "@/lib/api/graves";
+import { toGrave, type Grave } from "@/lib/repos";
 import { useGravesStore } from "@/lib/graves-store";
 import { SPIRIT_STYLE, spiritFor } from "@/lib/repos";
-import { USER } from "@/lib/user";
+import { addDays, levelFor } from "../../../shared/progression";
+import type { ProfileResponse } from "../../../shared/progression";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -92,53 +96,38 @@ function Avatar({ delay, avatarIndex, name }: { delay: number; avatarIndex: numb
 
 const LEVEL = ["bg-[#151c40]", "bg-[#ff8904]/25", "bg-[#ff8904]/45", "bg-[#ff8904]/70", "bg-[#ff8904] shadow-[0_0_8px_rgba(255,137,4,0.7)]"];
 
-/** A small deterministic random, so the sample history doesn't reshuffle between renders. */
-function seeded(seed: number) {
-  let s = seed;
-  return () => {
-    s = (s * 1664525 + 1013904223) % 4294967296;
-    return s / 4294967296;
-  };
-}
+/** Weekday (0 = Sunday) of a YYYY-MM-DD date. */
+const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
 /**
- * "Graveyard shifts": a year of quests, one square per night, as in the box sketched in profile.png.
- * The squares light up in a wave, like candles being lit down a row of graves.
+ * "Graveyard shifts": a year of verified quests, one square per night on the soul's own clock, as in the box
+ * sketched in profile.png. The squares light up in a wave, like candles being lit down a row of graves.
  */
-function Shifts({ start, today }: { start: number; today: number }) {
+function Shifts({ start, today, activity }: { start: number; today: string; activity: ProfileResponse["activity"] }) {
   const weeks = 53;
   const days = useMemo(() => {
-    const rnd = seeded(7);
-    const end = new Date();
-    end.setHours(0, 0, 0, 0);
-    const first = new Date(end);
-    first.setDate(end.getDate() - (weeks - 1) * 7 - end.getDay());
+    const counts = new Map(activity.map((a) => [a.date, a.count]));
+    const first = addDays(today, -((weeks - 1) * 7 + weekday(today)));
     return Array.from({ length: weeks * 7 }, (_, i) => {
-      const date = new Date(first);
-      date.setDate(first.getDate() + i);
-      const future = date > end;
-      const isToday = date.getTime() === end.getTime();
-      // Sample history: quiet most nights, busier lately, never on future days.
-      const r = rnd();
-      const recent = i / (weeks * 7);
-      const busy = rnd();
-      const count = future ? -1 : r < 0.78 - recent * 0.2 ? 0 : busy < 0.6 ? 1 : busy < 0.85 ? 2 : busy < 0.96 ? 3 : 4;
-      return { date, count: isToday ? Math.max(0, count) : count, isToday };
+      const key = addDays(first, i);
+      const date = new Date(`${key}T00:00:00Z`);
+      const future = key > today;
+      return { date, count: future ? -1 : (counts.get(key) ?? 0), isToday: key === today };
     });
-  }, []);
+  }, [activity, today]);
 
-  const total = days.reduce((n, d) => n + Math.max(0, d.count), 0) + today;
+  const total = days.reduce((n, d) => n + Math.max(0, d.count), 0);
   const months = useMemo(() => {
     const out: Array<{ col: number; label: string }> = [];
     let last = -1;
     let lastCol = -3;
     days.forEach((d, i) => {
-      const m = d.date.getMonth();
+      const m = d.date.getUTCMonth();
       if (i % 7 === 0 && m !== last) {
         last = m;
         // Skip a label that would start under 3 columns after the previous one, or they overlap.
         if (i / 7 - lastCol < 3) return;
-        out.push({ col: i / 7, label: d.date.toLocaleString("en", { month: "short" }) });
+        out.push({ col: i / 7, label: d.date.toLocaleString("en", { month: "short", timeZone: "UTC" }) });
         lastCol = i / 7;
       }
     });
@@ -171,7 +160,7 @@ function Shifts({ start, today }: { start: number; today: number }) {
             </span>
           ))}
           {days.map((d, i) => {
-            const count = d.isToday ? d.count + today : d.count;
+            const count = d.count;
             const level = count < 0 ? -1 : Math.min(4, count);
             const col = Math.floor(i / 7);
             const row = i % 7;
@@ -179,7 +168,7 @@ function Shifts({ start, today }: { start: number; today: number }) {
               <motion.span
                 key={i}
                 title={
-                  count < 0 ? undefined : `${count} quest${count === 1 ? "" : "s"} · ${d.date.toLocaleDateString("en", { month: "short", day: "numeric" })}`
+                  count < 0 ? undefined : `${count} quest${count === 1 ? "" : "s"} · ${d.date.toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" })}`
                 }
                 className={cn("size-3.5 rounded-[3px]", level < 0 ? "bg-transparent" : LEVEL[level], d.isToday && "ring-1 ring-ember")}
                 initial={{ opacity: 0, scale: 0.3 }}
@@ -257,18 +246,35 @@ export function Profile({ quick }: { quick: boolean }) {
   const { scrollY } = useScroll();
   const coverY = useTransform(scrollY, [0, 400], [0, 120]);
 
-  const fixed = questsFixed();
-  const sessionFixed = fixed - USER.pastQuests;
-  const xp = USER.pastXp + sessionFixed * 24 + progress.risen.length * 100;
-  const earned = earnedPerks();
-  const level = Math.floor(xp / 250) + 1;
-  const toNext = (xp % 250) / 250;
-  // Only graves loaded this visit can be listed; an id the store never saw is left out quietly.
+  const profile = progress.profile;
+  const xp = profile?.xp ?? 0;
+  const level = profile?.level ?? levelFor(0);
+  const toNext = Math.min(1, Math.max(0, (xp - level.floor) / (level.next - level.floor)));
+  const earned = earnedPerks(progress);
+  const streak = profile?.streak ?? { current: 0, longest: 0, atRisk: false };
+  // Graves the soul worked on: from the graveyard already loaded this visit, else asked for once.
   const { byId } = useGravesStore();
-  const tendedIds = new Set([...Object.keys(progress.quests), ...progress.risen]);
-  const tending = [...tendedIds]
-    .map((id) => byId.get(id))
-    .filter((g): g is NonNullable<typeof g> => !!g && (questsFor(g.id).some(Boolean) || progress.risen.includes(g.id)));
+  const tendedIds = useMemo(() => (profile?.tending ?? []).map((t) => t.graveId), [profile]);
+  const [fetched, setFetched] = useState<Map<string, Grave>>(() => new Map());
+  useEffect(() => {
+    const missing = tendedIds.filter((id) => !byId.has(id) && !fetched.has(id));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void Promise.all(missing.map((id) => getGrave(id).then(toGrave, () => null))).then((found) => {
+      if (cancelled) return;
+      setFetched((prev) => {
+        const next = new Map(prev);
+        found.forEach((g) => g && next.set(g.id, g));
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tendedIds, byId, fetched]);
+  const tending = (profile?.tending ?? [])
+    .map((t) => ({ t, g: byId.get(t.graveId) ?? fetched.get(t.graveId) }))
+    .filter((x): x is { t: (typeof x)["t"]; g: Grave } => !!x.g);
 
   const signedIn = soul.status === "signed-in";
   // What the heading says: the soul's name, a placeholder when nobody is signed in, nothing while we ask.
@@ -276,12 +282,12 @@ export function Profile({ quick }: { quick: boolean }) {
 
   const chips = [
     {
-      label: `${USER.streak}-day streak`,
+      label: `${streak.current}-night streak${streak.atRisk ? " · at risk" : ""}`,
       className: "border-[#ff8904] bg-[#ff8904]/15 text-[#ffb15a]",
       icon: "M10 2c1 3 4 4.5 4 8a4 4 0 0 1-8 0c0-1.5.6-2.6 1.5-3.5C8 8 9 7 10 2Z",
     },
     {
-      label: `${progress.risen.length} resurrected`,
+      label: `${profile?.gravesRisen ?? 0} resurrected`,
       className: "border-[#1f9d4a] bg-[#1f9d4a]/15 text-[#34c768]",
       icon: "M15.5 10a5.5 5.5 0 1 1-1.6-3.9M15.5 3.5v3h-3",
     },
@@ -342,7 +348,7 @@ export function Profile({ quick }: { quick: boolean }) {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: at + 0.85, duration: 0.6 }}>
-                {USER.rank.toUpperCase()}
+                {level.rank.toUpperCase()}
                 {signedIn && ` · ${soul.soul.login}`}
               </motion.p>
             )}
@@ -402,15 +408,15 @@ export function Profile({ quick }: { quick: boolean }) {
         {signedIn && (
           <>
             <div className="mt-12">
-              <Shifts start={at + 1.1} today={sessionFixed} />
+              <Shifts start={at + 1.1} today={profile?.today ?? new Date().toISOString().slice(0, 10)} activity={profile?.activity ?? []} />
             </div>
 
             {/* Stats */}
             <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
               {[
                 { label: "Experience", value: xp, suffix: " xp" },
-                { label: "Quests fixed", value: fixed },
-                { label: "Graves risen", value: progress.risen.length },
+                { label: "Quests fixed", value: profile?.questsFixed ?? 0 },
+                { label: "Graves risen", value: profile?.gravesRisen ?? 0 },
               ].map((s, i) => (
                 <motion.div
                   key={s.label}
@@ -430,9 +436,13 @@ export function Profile({ quick }: { quick: boolean }) {
                 initial={{ opacity: 0, y: 24 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: at + 1.64, duration: 0.6, ease: EASE }}>
-                <p className="font-mono text-xs tracking-wider text-[#8fa3e8] uppercase">Level {level}</p>
+                <p className="font-mono text-xs tracking-wider text-[#8fa3e8] uppercase">Level {level.level}</p>
                 <p className="mt-2 text-sm text-white">
-                  {USER.rank} <span className="text-white/40">→ {USER.nextRank}</span>
+                  {level.rank}
+                  {level.nextRank && <span className="text-white/40"> → {level.nextRank}</span>}
+                </p>
+                <p className="mt-1 font-mono text-[11px] text-white/40">
+                  {xp.toLocaleString()} / {level.next.toLocaleString()} xp
                 </p>
                 <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#23263a]">
                   <motion.div
@@ -524,9 +534,9 @@ export function Profile({ quick }: { quick: boolean }) {
                   </div>
                 ) : (
                   <ul className="mt-5 grid gap-3 md:grid-cols-2">
-                    {tending.map((g) => {
-                      const done = questsFor(g.id).filter(Boolean).length;
-                      const risen = progress.risen.includes(g.id);
+                    {tending.map(({ t, g }) => {
+                      const risen = t.risen;
+                      const taken = t.verified + t.inProgress;
                       const spirit = SPIRIT_STYLE[spiritFor(g, risen)];
                       return (
                         <li key={g.id}>
@@ -539,11 +549,13 @@ export function Profile({ quick }: { quick: boolean }) {
                               <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-[#23263a]">
                                 <span
                                   className={cn("block h-full rounded-full", risen ? "bg-[#34c768]" : "bg-ember")}
-                                  style={{ width: `${(risen ? 4 : done) * 25}%` }}
+                                  style={{ width: `${risen ? 100 : taken === 0 ? 0 : Math.round((t.verified / taken) * 100)}%` }}
                                 />
                               </span>
                             </span>
-                            <span className={cn("rounded-full px-3 py-1 font-mono text-[11px]", spirit.className)}>{risen ? "RISEN" : `${done}/4`}</span>
+                            <span className={cn("rounded-full px-3 py-1 font-mono text-[11px]", spirit.className)}>
+                              {risen ? "RISEN" : `${t.verified}/${taken} verified`}
+                            </span>
                           </button>
                         </li>
                       );
@@ -552,6 +564,8 @@ export function Profile({ quick }: { quick: boolean }) {
                 )}
               </motion.div>
             </section>
+
+            <DeleteAccount login={soul.soul.login} />
           </>
         )}
       </div>

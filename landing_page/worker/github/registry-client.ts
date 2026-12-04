@@ -11,6 +11,9 @@ export type OsvQuery = { name: string; ecosystem: "npm" | "PyPI"; version: strin
 
 export const OSV_BATCH_LIMIT = 100;
 
+/** The scanner only needs to know whether a query has any advisory. */
+export const hasAdvisory = (ids: string[]): boolean => ids.length > 0;
+
 const NpmLatestSchema = z.object({ version: z.string().min(1), deprecated: z.string().optional() });
 const PyPiSchema = z.object({
   info: z.object({ version: z.string().min(1), classifiers: z.array(z.string()).optional() }),
@@ -23,8 +26,8 @@ export type RegistryClient = {
   /** null when the package does not exist (404): neither outdated nor deprecated. */
   getNpmLatest(pkg: string): Promise<RegistryResult<LatestRelease | null>>;
   getPyPiLatest(pkg: string): Promise<RegistryResult<LatestRelease | null>>;
-  /** One batch call. Result i is true when query i has at least one advisory. */
-  queryOsvBatch(queries: OsvQuery[]): Promise<RegistryResult<boolean[]>>;
+  /** One batch call. Result i lists the advisory ids of query i, in OSV's order (empty: none). */
+  queryOsvBatch(queries: OsvQuery[]): Promise<RegistryResult<string[][]>>;
 };
 
 /** `@scope/name` must go out as `@scope%2fname`. */
@@ -85,7 +88,7 @@ export function createRegistryClient(options: { fetch?: typeof fetch; charge?: C
       if (!got.ok) return got;
       const parsed = OsvSchema.safeParse(got.value.body);
       if (!parsed.success || parsed.data.results.length !== batch.length) return { ok: false, reason: "invalid_shape" };
-      return { ok: true, value: parsed.data.results.map((r) => (r.vulns?.length ?? 0) > 0) };
+      return { ok: true, value: parsed.data.results.map((r) => (r.vulns ?? []).map((v) => v.id)) };
     },
   };
 }

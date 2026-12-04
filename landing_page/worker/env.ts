@@ -33,6 +33,17 @@ export interface Bindings {
   GITHUB_TOKEN?: string;
   /** Owner-only secret for POST /api/admin/scan. Unset means that route answers 404. */
   ADMIN_TOKEN?: string;
+  // Quests (phase 3). Optional: without them the webhook route answers 404 and the install link is hidden.
+  GITHUB_WEBHOOK_SECRET?: string;
+  GITHUB_APP_SLUG?: string;
+  // Launch (phase 5). Cloudflare rate limiting bindings; absent (tests, older configs) means no limit is applied.
+  IP_LIMITER?: RateLimiter;
+  SOUL_LIMITER?: RateLimiter;
+}
+
+/** The part of Cloudflare's rate limiting binding the Worker uses. */
+export interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
 export type AppEnv = {

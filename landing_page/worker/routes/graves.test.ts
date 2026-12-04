@@ -54,7 +54,7 @@ describe("GET /api/graves", () => {
     await insertActive();
     const { body } = await list();
     expect(Object.keys(body.graves[0]).sort()).toEqual(
-      ["born", "causeOfDeath", "died", "id", "language", "lastCommit", "name", "owner", "score", "stars", "tier"],
+      ["born", "causeOfDeath", "died", "id", "language", "lastCommit", "name", "owner", "risen", "score", "stars", "tier"],
     );
     expect(JSON.stringify(body)).not.toMatch(/github_repo_id|githubRepoId|buried|signals|consecutive/);
   });

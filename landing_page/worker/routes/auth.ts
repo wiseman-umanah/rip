@@ -46,7 +46,9 @@ function landing(
   const withFlag = authResult
     ? `${path}${path.includes("?") ? "&" : "?"}auth=${authResult}`
     : path;
-  return `${devFrontendOrigin(env) ?? ""}${withFlag}`;
+  // An /api path (the GitHub App setup flow) lives on the Worker itself, never on the dev frontend.
+  const origin = path.startsWith("/api/") ? "" : (devFrontendOrigin(env) ?? "");
+  return `${origin}${withFlag}`;
 }
 
 function randomAvatarIndex(): number {

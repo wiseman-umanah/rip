@@ -1,3 +1,4 @@
+import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { getDb } from "../db/client";
 import type { AppEnv } from "../env";
@@ -37,3 +38,11 @@ export const requireSoul = createMiddleware<SoulEnv>(async (c, next) => {
   c.set("soul", found.soul);
   return next();
 });
+
+/** The signed-in Soul if there is a valid session, otherwise null. Never answers 401 and never renews: for public routes. */
+export async function optionalSoul<E extends AppEnv>(c: Context<E>): Promise<Soul | null> {
+  const token = readSessionCookie(c);
+  if (!token) return null;
+  const found = await findSession(getDb(c.env.DB), token);
+  return found?.soul ?? null;
+}

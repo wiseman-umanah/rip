@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createMockFetch, json } from "../test/mock-fetch";
-import { createRegistryClient, npmPath, pypiCanonical } from "./registry-client";
+import { createRegistryClient, hasAdvisory, npmPath, pypiCanonical } from "./registry-client";
 
 describe("npm", () => {
   it("reads the latest version and its deprecation", async () => {
@@ -65,13 +65,32 @@ describe("OSV batch", () => {
       { match: "api.osv.dev/v1/querybatch", respond: json({ results: [{ vulns: [{ id: "GHSA-1" }] }, {}] }) },
     ]);
     const result = await createRegistryClient({ fetch: mock }).queryOsvBatch([query(1), query(2)]);
-    expect(result).toEqual({ ok: true, value: [true, false] });
+    expect(result).toEqual({ ok: true, value: [["GHSA-1"], []] });
     expect(JSON.parse(String(mock.calls[0]!.init?.body))).toEqual({
       queries: [
         { package: { name: "p1", ecosystem: "npm" }, version: "1.0.0" },
         { package: { name: "p2", ecosystem: "npm" }, version: "1.0.0" },
       ],
     });
+  });
+
+  it("returns several ids per query in order, and an empty list for a clean one", async () => {
+    const mock = createMockFetch([
+      { match: "querybatch", respond: json({ results: [{ vulns: [{ id: "GHSA-b" }, { id: "GHSA-a" }] }, { vulns: [] }] }) },
+    ]);
+    const result = await createRegistryClient({ fetch: mock }).queryOsvBatch([query(1), query(2)]);
+    expect(result).toEqual({ ok: true, value: [["GHSA-b", "GHSA-a"], []] });
+  });
+
+  it("rejects a malformed body and maps a non-200 to http", async () => {
+    const bad = createMockFetch([{ match: "querybatch", respond: json({ results: [{ vulns: [{ nope: 1 }] }] }) }]);
+    expect(await createRegistryClient({ fetch: bad }).queryOsvBatch([query(1)])).toEqual({ ok: false, reason: "invalid_shape" });
+    const down = createMockFetch([{ match: "querybatch", respond: json({}, 500) }]);
+    expect(await createRegistryClient({ fetch: down }).queryOsvBatch([query(1)])).toEqual({ ok: false, reason: "http" });
+  });
+
+  it("keeps the scanner's boolean mapping", () => {
+    expect([["GHSA-1"], []].map(hasAdvisory)).toEqual([true, false]);
   });
 
   it("caps a batch at 100 queries", async () => {

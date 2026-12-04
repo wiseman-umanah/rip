@@ -92,7 +92,8 @@ describe("runScan", () => {
 
 describe("wiring", () => {
   it("defines the 10-minute cron in wrangler.jsonc", () => {
-    expect(wranglerConfig).toMatch(/"crons":\s*\[\s*"\*\/10 \* \* \* \*"\s*\]/);
+    // The scan's schedule, plus phase 3's verification poll five minutes after it.
+    expect(wranglerConfig).toMatch(/"crons":\s*\[\s*"\*\/10 \* \* \* \*",\s*"5-55\/10 \* \* \* \*"\s*\]/);
   });
   it("exposes scheduled on the Worker export", () => {
     expect(typeof app.scheduled).toBe("function");

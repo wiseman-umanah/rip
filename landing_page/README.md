@@ -214,6 +214,240 @@ own worst case, and the rows cannot all reach their maximum in the same run.
 In practice a scored grave costs about 16 subrequests, so a run scores 2 or 3 graves. `POST /api/admin/scan` and the
 bury route use their own invocations, with the same 45 cap each.
 
+## Quests setup (phase 3)
+
+Quests are made from a grave's real signals and checked against GitHub. Nothing on this list is done by code; each
+step is an Owner action. `<host>` is `rip.wisemanumanah.workers.dev` (or your own domain later).
+
+### 1. GitHub App changes
+
+In **GitHub → Settings → Developer settings → GitHub Apps → Revenant → Edit**:
+
+| Setting | Value | Why |
+| ------- | ----- | --- |
+| Repository permission **Pull requests** | Read-only | Finds the soul's pull request from `resurrect/<name>` and sees when it is merged |
+| Repository permission **Checks** | Read-only | "Fix the failing build" reads check runs on the soul's branch |
+| Repository permission **Commit statuses** | Read-only | Older CI services report through statuses, not checks |
+| Metadata, Contents, Issues, Actions | Read-only (unchanged) | Already set in phase 2 |
+| **Webhook → Active** | On | Pushes and pull requests mark claims for checking at once |
+| **Webhook URL** | `https://<host>/api/github/webhook` | The route that verifies the signature and marks claims |
+| **Webhook secret** | A long random string (`openssl rand -hex 32`) | Every delivery is checked against it; deliveries without it are refused |
+| **Setup URL** | `https://<host>/api/github/setup` | After a soul installs the App on their fork, GitHub sends them back here so the install is linked to them |
+| **Redirect on update** | On | The same link happens when they change the install later |
+| **Request user authorization (OAuth) during installation** | **Off** | Sign-in already happens with "Light the Candle"; turning this on breaks the Setup URL flow |
+| **Subscribe to events** | `push`, `pull_request`, `check_suite`, `check_run`, `workflow_run` | The events the webhook acts on; anything else is answered 202 and ignored |
+
+Every permission stays read-only. Revenant never writes to anyone's repository.
+
+After saving, GitHub asks every installation to accept the new permissions. Accept it on your own install
+(**Settings → Applications → Installed GitHub Apps → Revenant**), or the scanner keeps the old permissions.
+
+### 2. Secret and variable
+
+```bash
+pnpm wrangler secret put GITHUB_WEBHOOK_SECRET   # paste the same string as the App's Webhook secret
+```
+
+`GITHUB_APP_SLUG` is the App's name in its public address (`https://github.com/apps/<slug>`), here `revenantrip`.
+It is not secret, so it is already set in `vars` in `wrangler.jsonc`; change it there if the App is renamed:
+
+```jsonc
+"vars": { "ENVIRONMENT": "production", "GITHUB_APP_SLUG": "revenantrip" }
+```
+
+Without the slug the panel hides the optional "install on your fork" link. Without the webhook secret the webhook
+route answers 503; quests still work, the poll just finds the work up to 10 minutes later.
+
+### 3. Migration and deploy
+
+```bash
+pnpm db:migrate:local             # applies migrations/0002_quests.sql to the local D1
+pnpm db:migrate:remote            # the same on production
+pnpm build && pnpm wrangler deploy
+```
+
+Apply the remote migration **before** deploying: the new code reads the new tables.
+
+`wrangler.jsonc` now has two crons:
+
+- `*/10 * * * *`: the scanner (phase 2).
+- `5-55/10 * * * *`: the Verification_Poll, offset by 5 minutes so the two never share a minute.
+
+The Free plan allows 5 cron triggers per account; Revenant uses 2. Check **Workers → rip → Settings → Triggers** after
+deploying: both should be listed.
+
+### 4. Testing the webhook locally (optional)
+
+GitHub can't reach `localhost`, so a local webhook needs a tunnel (for example `cloudflared tunnel --url
+http://localhost:8787`). That is your choice and not required: the install link and the webhook only make checks
+faster. The poll finds every claim without them. To test without a tunnel, use **App settings → Advanced → Recent
+Deliveries → Redeliver** against the deployed Worker, or the Worker tests (`worker/routes/webhook.test.ts`).
+
+### 5. End-to-end rehearsal (Owner)
+
+Do this once on a real repository you own, made to look like a grave (or on a real grave with a small fix):
+
+1. Sign in, open the grave, **Start quest** on one quest.
+2. Fork the repository, then `git switch -c resurrect/<name>`, make the fix and push the branch to your fork.
+3. Press **Check my work**. The ghost terminal shows the command and a `✓` or `✗` line. A `✗` names what is missing.
+4. When every claimed quest is verified, the ship card offers **Open a pull request**. Open it against upstream.
+5. Merge the pull request (you own the upstream in this rehearsal). Within 10 minutes (sooner with the webhook) the
+   grave shows **RISEN**, you get the 100 XP, and the profile lists it.
+6. Check **Workers → rip → Logs** for `verify poll: stop=… groups=… requests=…` lines.
+
+### 6. Request budget
+
+Each invocation (cron run, request or webhook) has its own cap of **45** subrequests (`subrequestBudget` in
+`worker/jobs/weights.ts`, below the Free limit of 50). GitHub, npm, PyPI, OSV, KV and D1 calls all count. The budget
+code refuses any call past the cap, so no row below can exceed 45.
+
+| Work | Typical | Worst case | Notes |
+| ---- | ------- | ---------- | ----- |
+| Generating a grave's quests (first open) | a few | 45 | Once per grave; reads stored scan signals first |
+| **Check my work**, four claims | ~16 | 45 | One verification group; at most once every 30 s per soul |
+| One Verification_Poll run | ~32 (2 groups) | 45 | Stops before a group that wouldn't fit; due claims first |
+| One webhook delivery | 2–4 | 45 | Marks claims due in D1, then at most one verification group after the response |
+
+GitHub core requests per hour, from the two crons at their caps: scanner 6 × 45 = 270, poll 6 × 45 = 270, so at
+most **540** an hour, about 11% of the 5,000-an-hour App limit (the target is under 80%, 4,000). Check my work and
+webhooks add to this, but each is throttled (30 s per soul) or capped, and conditional requests answered 304 don't
+count against GitHub's limit.
+
+On **Workers Paid**, the only change is raising `subrequestBudget`; the CPU limit no longer applies. Nothing else
+needs to change.
+
+## Progression (phase 4)
+
+XP, levels, perks, streaks, the activity grid and notifications are real and stored. Nothing about progress lives
+only in the browser.
+
+- **XP ledger** (`xp_events`): one row per thing earned, never edited: a verified quest (24 XP), a rising (merged
+  100, revived fork 50, and the other 50 if a revived fork is later merged). It is the single source for XP, level,
+  quests fixed, graves risen, streaks and the activity grid. Rows are written by `settleProgress`
+  (`worker/lib/progression.ts`) right after a verification run records something new, and again on every profile
+  read, so the ledger can never fall behind. Writing the same event twice is a no-op.
+- **Levels and ranks** (`shared/progression.ts`): level *n* needs 50·n·(n−1) XP (0, 100, 300, 600, 1000, …).
+  Ranks: Wandering Soul (1), Restless Spirit (2), Lantern Bearer (3), Grave Warden (5), Bone Whisperer (8),
+  Revenant (12).
+- **Perks**: the six rules from `product.md`, computed on the server from the ledger and stored with the time they
+  were earned (`perks_earned`). Midnight Shift uses the soul's timezone (sent by the browser at sign-in).
+- **Streaks**: consecutive days, on the soul's own clock, with at least one verified quest. A streak whose last day
+  was yesterday is still alive but at risk.
+- **Notifications** (`notifications`, kept 90 days): a banshee wails (a rescan found more open issues on a grave
+  you're working on), a candle was lit (another soul took a quest on a grave you buried or are working on), your
+  pull request merged, a grave rose in your fork, a perk unlocked, your streak is at risk (sent once, after 18:00 on
+  your clock). `GET /api/notifications`, `POST /api/notifications/read`.
+- **Profile API**: `GET /api/me/profile` returns XP, level, streak, the year of activity, perks, the graves you're
+  tending and your risings.
+
+**Owner steps:** apply the migration (`pnpm db:migrate:remote`, which now includes `0003_progression.sql`) before
+deploying. Existing verified quests and risings are added to the ledger the first time each soul's profile is read
+or their next verification runs; nothing else is needed.
+
+**Budget:** a verification run that records something new spends 2 more subrequests settling the ledger (still
+inside the 45 cap; skipped and caught up on the next profile read if the run is out of budget). The banshee notice
+costs a rescan 2 more, and the poll's hourly housekeeping (prune old notifications, streak warnings) keeps 3 back.
+
+## Launch (phase 5)
+
+### What is in place
+
+- **Rate limits** (Cloudflare's rate limiting binding, `ratelimits` in `wrangler.jsonc`): every `/api` request is
+  limited to 120 a minute per IP; signed-in writes (claims, checks, bury, mark read, delete account) to 30 a minute
+  per soul. Over the limit: 429 with `Retry-After: 60`. The GitHub webhook and `/api/health` are never limited.
+  Limits apply in every environment except `development` (`wrangler dev`, tests). If the limiter fails, requests
+  go through.
+- **Validation**: every request body and parameter is parsed with Zod before use; webhooks are checked against
+  their HMAC signature; every signed-in write refuses a cross-origin request (CSRF).
+- **Security headers**: the API sets them in `worker/index.ts` (`default-src 'none'`, `X-Frame-Options: DENY`,
+  HSTS, nosniff). The static site's are in `public/_headers`, including a Content-Security-Policy that only allows
+  this origin.
+- **Monitoring**: Workers Logs is on (`observability` in `wrangler.jsonc`). Unhandled Worker errors are logged as
+  `unhandled error <name> <method> <path>`. Browser errors (uncaught errors, rejected promises, a scene that fails
+  to render) are sent to `POST /api/errors` and logged as `client error {…}`, with links, emails and tokens
+  scrubbed. No third-party service is involved. `GET /api/health?deep=1` checks D1 and KV and answers 503 if either
+  fails; point any uptime monitor at it.
+- **Legal**: `/privacy` and `/terms`, linked from the landing page, the sign-in prompt and the profile.
+  **Read both and change anything you don't agree with before launch** (`src/app/privacy/page.tsx`,
+  `src/app/terms/page.tsx`). The contact link (`SITE.contact` in `src/lib/site.ts`) points at this repository's
+  issue tracker; change it if the repository is private or you prefer an email.
+- **Account deletion**: "Delete my account" at the bottom of the profile calls `DELETE /api/me`, which deletes the
+  soul and, through `ON DELETE CASCADE`, their sessions, claims, logs, risings, XP, perks, notifications and install
+  links. Graves they buried stay listed without their name.
+- **CI**: `.github/workflows/ci.yml` runs lint, type check, tests and build on every push to `main` or `staging`
+  and on pull requests.
+
+### Check error reporting once (Owner)
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $ADMIN_TOKEN" https://<host>/api/admin/test-error   # answers 500
+```
+
+Then open **Workers → rip → Logs**: a line `unhandled error TestError POST /api/admin/test-error` should be there.
+For the browser side, run this in the site's console and look for `client error`:
+
+```js
+fetch("/api/errors", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "test", message: "hello from the console", path: "/" }) })
+```
+
+### Staging and production (Owner)
+
+Production deploys from `main`, staging from a `staging` branch. Both use Cloudflare Workers Builds (the
+dashboard's GitHub integration), with separate databases, KV namespaces and GitHub Apps.
+
+1. Create the staging resources and put their ids into `env.staging` in `wrangler.jsonc` (replacing the
+   zero placeholders):
+
+   ```bash
+   pnpm wrangler d1 create revenant-staging
+   pnpm wrangler kv namespace create CACHE --env staging
+   pnpm wrangler d1 migrations apply revenant-staging --remote --env staging
+   ```
+
+2. Create a second GitHub App, `revenantrip-staging` (same settings as production, every URL on the staging
+   host `https://rip-staging.<your-subdomain>.workers.dev`). Then set its secrets on the staging Worker:
+
+   ```bash
+   pnpm wrangler secret put GITHUB_CLIENT_ID --env staging
+   pnpm wrangler secret put GITHUB_CLIENT_SECRET --env staging
+   pnpm wrangler secret put GITHUB_APP_ID --env staging
+   pnpm wrangler secret put GITHUB_APP_PRIVATE_KEY --env staging
+   pnpm wrangler secret put GITHUB_APP_INSTALLATION_ID --env staging
+   pnpm wrangler secret put GITHUB_WEBHOOK_SECRET --env staging
+   ```
+
+3. In the Cloudflare dashboard, connect each Worker to the repository (**Workers → <worker> → Settings → Build**):
+
+   | Setting | Production (`rip`) | Staging (`rip-staging`) |
+   | ------- | ------------------ | ----------------------- |
+   | Git branch | `main` | `staging` |
+   | Root directory | `landing_page` | `landing_page` |
+   | Build command | `pnpm build` | `pnpm build` |
+   | Deploy command | `npx wrangler deploy` | `npx wrangler deploy --env staging` |
+   | Build variable `NEXT_PUBLIC_SITE_URL` | the production URL | the staging URL |
+
+   Turn off "non-production branch builds" on both, so each Worker only deploys its own branch.
+
+4. Apply migrations before merging a change that adds one: staging with `--env staging`, production with
+   `pnpm db:migrate:remote`.
+
+### Custom domain (Owner)
+
+1. Add the domain to Cloudflare, then **Workers → rip → Settings → Domains & Routes → Add → Custom domain**.
+2. Set the build variable `NEXT_PUBLIC_SITE_URL` to `https://<domain>` and rebuild (it makes the OG image URL
+   absolute).
+3. In the GitHub App: change the Homepage URL, add `https://<domain>/api/auth/callback` as a callback URL (keep the
+   workers.dev one until the switch is done), and change the Setup URL and Webhook URL to the new host.
+4. Optionally turn off the `workers.dev` route afterwards (**Domains & Routes**).
+
+### Before you announce it
+
+- Read `/privacy` and `/terms` and adjust them.
+- Try the site on a phone and a mid-range laptop. The animation code pauses when the tab is hidden, caps the
+  canvas at 2× pixel density, drops the custom cursor on touch screens and honours reduced motion, but it has not
+  been profiled on real devices.
+- Run the end-to-end rehearsal from phase 3.
+
 ### Tests
 
 `pnpm test` runs Vitest. The Worker tests use `@cloudflare/vitest-plugin` (renamed from
@@ -230,14 +464,15 @@ It owns the backdrop (sky, lightning, bats) and switches scenes with `AnimatePre
 - `components/underworld/`: what stays on screen past the gates. `underworld.tsx` (web, spiders, ghosts, and
   swapping graveyard ⇄ profile) and `topbar.tsx` (logo, search, user pill, notifications).
 - `components/grave-panel/`: the open grave. `wall-breach.tsx` (cracks, jagged clip-path, seam of light,
-  shards) and `grave-panel.tsx` (contents, quests, push & merge).
+  shards) and `grave-panel.tsx` (contents, quests, ship card, ghost terminal).
 - `components/profile/profile.tsx`: the profile, including the avatar's flight from the top bar and the activity grid.
 - `components/cursor.tsx`: the will-o'-wisp. The arrow and finger cursors are SVGs in `public/cursors/`, set in `globals.css`.
-- `lib/progress.ts`, `lib/perks.ts`, `lib/user.ts`, `lib/avatars.ts`, `lib/notifications.ts`: sample state and data.
+- `lib/progress.ts` (the profile from `/api/me/profile`), `lib/notifications.ts` (the bell, from `/api/notifications`),
+  `lib/perks.ts` (perk art and names), `lib/avatars.ts`.
 - `components/graveyard/`: The Public Graveyard. `graveyard.tsx` (layout and entrance timeline `T`),
   `grave-card.tsx` (tilt, candle, Open Grave), `spiders.tsx` (web, web spider, crawlers),
   `floating-ghosts.tsx` (cursor-aware ghosts).
-- `lib/repos.ts`: sample graves; swap for real data.
+- `lib/repos.ts`: the frontend grave type and spirit styles; graves come from `/api/graves`.
 
 - `components/launch.tsx`: the ghost loading screen. Preloads the scene images and fonts with a real
   progress counter, then the ghost flies into the `{Revenant}` logo (shared `layoutId`).
@@ -277,4 +512,5 @@ shows the wrong pnpm, add the env var `PNPM_VERSION=12.15.0`.
 **Or as a Worker:** Workers & Pages → Create → Import a repository → same root directory, build command
 `pnpm build`, deploy command `npx wrangler deploy` (reads `wrangler.jsonc`, which serves `out/`).
 
-`public/_headers` sets long caching on hashed assets and basic security headers; both options honour it.
+`public/_headers` sets long caching on hashed assets and the security headers (including the Content-Security-Policy);
+both options honour it. For staging and production from two branches, see "Launch (phase 5)" above.

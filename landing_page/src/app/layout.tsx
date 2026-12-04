@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { DM_Mono, Delius_Swash_Caps } from "next/font/google";
 
+import { ErrorReporting } from "@/components/error-reporting";
 import { SITE } from "@/lib/site";
 
 import "./globals.css";
@@ -57,7 +58,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     // data-loading is removed by the launch loader once the scene is ready.
     <html lang="en" data-loading="" suppressHydrationWarning className={`${delius.variable} ${dmMono.variable} antialiased`}>
-      <body>{children}</body>
+      <body>
+        <ErrorReporting />
+        {children}
+      </body>
     </html>
   );
 }

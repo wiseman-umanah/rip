@@ -9,7 +9,8 @@ export type GraveRow = typeof graves.$inferSelect;
 const DAY = 86_400_000;
 
 /** Only the fields the shared schema names leave the Worker, so no stored column can leak into a response. */
-export function toSummary(row: GraveRow): GraveSummary {
+/** `risen` comes from the risings table: callers read it with `hasRising` (lib/listed.ts). */
+export function toSummary(row: GraveRow, risen = false): GraveSummary {
   const score = row.score ?? 0;
   return GraveSummarySchema.parse({
     id: row.id,
@@ -23,6 +24,7 @@ export function toSummary(row: GraveRow): GraveSummary {
     causeOfDeath: row.causeOfDeath ?? "",
     score,
     tier: tierFor(score),
+    risen,
   });
 }
 
@@ -31,11 +33,12 @@ export function toDetails(
   row: GraveRow,
   tree: { nodes: TreeNode[]; available: boolean; truncated: boolean },
   now: Date,
+  risen = false,
 ): GraveDetails | null {
   const signals = parseStoredSignals(row.signals);
   if (!signals) return null;
   return GraveDetailsSchema.parse({
-    ...toSummary(row),
+    ...toSummary(row, risen),
     silentDays: Math.max(0, Math.floor((now.getTime() - row.lastActivityAt.getTime()) / DAY)),
     description: row.description,
     license: row.license,

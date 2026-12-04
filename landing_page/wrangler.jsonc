@@ -6,7 +6,7 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
   // Deploys are production unless .dev.vars says ENVIRONMENT=development (it overrides this locally).
-  "vars": { "ENVIRONMENT": "production" },
+  "vars": { "ENVIRONMENT": "production", "GITHUB_APP_SLUG": "revenantrip" },
   "assets": {
     "directory": "./out",
     "not_found_handling": "404-page",
@@ -30,7 +30,50 @@
     }
   ],
   // One scan batch every 10 minutes: rescan, score pending candidates, then discovery.
-  "triggers": { "crons": ["*/10 * * * *"] }
-  // Secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET) are never written here:
+  // The scan on the tens, the quest verification poll five minutes later (worker/jobs/scheduled.ts). Free plan: 5 crons.
+  "triggers": { "crons": ["*/10 * * * *", "5-55/10 * * * *"] },
+  // Workers Logs: console output and errors (including the browser's reports to /api/errors) are kept and searchable
+  // in the dashboard under Workers → rip → Logs. Included in the Free plan (200,000 log lines a day).
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // Rate limits (phase 5). Every /api request is limited per IP; signed-in writes are also limited per soul.
+  // namespace_id is any number you choose, unique per limiter in your account.
+  "ratelimits": [
+    { "name": "IP_LIMITER", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "SOUL_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+  ],
+  // Secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, ...) are never written here:
   // `wrangler secret put` in production, .dev.vars locally.
+
+  // Staging (phase 5): `pnpm wrangler deploy --env staging` deploys a separate Worker, "rip-staging", with its own
+  // database, KV namespace, GitHub App and secrets. Bindings are not inherited, so every one is listed again.
+  "env": {
+    "staging": {
+      "name": "rip-staging",
+      "vars": { "ENVIRONMENT": "staging", "GITHUB_APP_SLUG": "revenantrip-staging" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "revenant-staging",
+          // PLACEHOLDER: the owner replaces this with the id printed by `wrangler d1 create revenant-staging`.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "CACHE",
+          // PLACEHOLDER: the owner replaces this with the id printed by `wrangler kv namespace create CACHE --env staging`.
+          "id": "00000000000000000000000000000000"
+        }
+      ],
+      // The same schedules as production (worker/jobs/scheduled.ts dispatches on these exact strings). Staging has its
+      // own GitHub App, so its requests count against that App's rate limit, not production's.
+      "triggers": { "crons": ["*/10 * * * *", "5-55/10 * * * *"] },
+      "observability": { "enabled": true, "head_sampling_rate": 1 },
+      "ratelimits": [
+        { "name": "IP_LIMITER", "namespace_id": "2001", "simple": { "limit": 120, "period": 60 } },
+        { "name": "SOUL_LIMITER", "namespace_id": "2002", "simple": { "limit": 30, "period": 60 } }
+      ]
+    }
+  }
 }

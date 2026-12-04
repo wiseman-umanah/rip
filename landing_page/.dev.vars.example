@@ -17,3 +17,7 @@ ENVIRONMENT=development
 # GITHUB_APP_INSTALLATION_ID=12345678
 # Fallback: a fine-grained personal access token with public read-only access (no permissions added). Works in every environment.
 # GITHUB_TOKEN=github_pat_your-token
+# Quests (phase 3). The App's Webhook secret; without it POST /api/github/webhook answers 503 and the poll does the work.
+# GITHUB_WEBHOOK_SECRET=a-long-random-string
+# The App's slug from https://github.com/apps/<slug>, for the "install on your fork" link (wrangler.jsonc sets it in production).
+# GITHUB_APP_SLUG=your-app-slug

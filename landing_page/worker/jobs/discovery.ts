@@ -194,6 +194,8 @@ async function recordPage(
         })
         .onConflictDoUpdate({
           target: graves.githubRepoId,
+          // A grave someone raised keeps its row as it is (status, signals, score and the rest).
+          setWhere: sql`not exists (select 1 from risings where risings.grave_id = ${graves.id})`,
           // Never touches score, signals, cause, pushed_at or last_activity_at, and an active row stays active.
           // A revived or removed one that qualifies again goes back to pending.
           set: {

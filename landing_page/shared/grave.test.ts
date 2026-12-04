@@ -54,6 +54,7 @@ const detailsArb = fc.record({
   causeOfDeath: fc.string(),
   score: fc.integer({ min: 0, max: 100 }),
   tier: fc.constantFrom(...TIER_BANDS),
+  risen: fc.boolean(),
   silentDays: fc.nat(),
   description: fc.option(fc.string(), { nil: null }),
   license: fc.option(fc.string(), { nil: null }),

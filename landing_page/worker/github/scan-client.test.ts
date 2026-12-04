@@ -264,3 +264,190 @@ describe("countUnanswered", () => {
     expect(countUnanswered(items, NOW, 30)).toBe(2);
   });
 });
+
+describe("phase 3 reads", () => {
+  const ref = { owner: "hollow-oak", name: "kanban" };
+  const pull = (over: Record<string, unknown> = {}) => ({
+    number: 3,
+    html_url: "https://github.com/hollow-oak/kanban/pull/3",
+    state: "open",
+    merged_at: null,
+    created_at: "2026-12-01T00:00:00Z",
+    body: "Fixes #1",
+    head: { repo: { full_name: "ada-demo/kanban" } },
+    base: { ref: "main" },
+    ...over,
+  });
+
+  beforeEach(async () => {
+    const keys = await env.CACHE.list({ prefix: "gh:etag:" });
+    for (const key of keys.keys) await env.CACHE.delete(key.name);
+  });
+
+  it("reads a file on a branch with the ref in the path, and none when no branch is given", async () => {
+    const { client, mock } = setup([{ match: "/contents/package.json", respond: new Response("{}") }]);
+    await client.getFileContent(ref, "package.json");
+    await client.getFileContent(ref, "package.json", { branch: "resurrect/kanban" });
+    expect(mock.calls[0]!.url).toBe("https://api.github.com/repos/hollow-oak/kanban/contents/package.json");
+    expect(mock.calls[1]!.url).toBe("https://api.github.com/repos/hollow-oak/kanban/contents/package.json?ref=resurrect%2Fkanban");
+  });
+
+  it("compares the default branch with <fork>:<branch> and returns status, ahead count, head and messages", async () => {
+    const { client, mock } = setup([
+      {
+        match: "/compare/",
+        respond: json({
+          status: "ahead",
+          ahead_by: 2,
+          commits: [
+            { sha: "a1", commit: { message: "one" } },
+            { sha: "b2", commit: { message: "Fixes #4" } },
+          ],
+        }),
+      },
+    ]);
+    const result = await client.compareCommits(ref, "main", "ada-demo:resurrect/kanban");
+    expect(mock.calls[0]!.url).toContain("/compare/main...ada-demo:resurrect/kanban");
+    expect(result).toEqual({ ok: true, value: { status: "ahead", aheadBy: 2, headSha: "b2", commitMessages: ["one", "Fixes #4"] } });
+  });
+
+  it("gives no head sha when the comparison holds fewer commits than the branch is ahead", async () => {
+    const { client } = setup([
+      { match: "/compare/", respond: json({ status: "ahead", ahead_by: 400, commits: [{ sha: "a", commit: { message: "m" } }] }) },
+    ]);
+    const result = await client.compareCommits(ref, "main", "ada:b");
+    expect(result.ok && result.value.headSha).toBeNull();
+  });
+
+  it("maps a missing branch to not_found", async () => {
+    const { client } = setup([{ match: "/compare/", respond: json({ message: "Not Found" }, 404) }]);
+    expect(await client.compareCommits(ref, "main", "ada:nope")).toEqual({ ok: false, reason: "not_found" });
+  });
+
+  it("lists pull requests for a head, any state, with lean fields and a merged state from merged_at", async () => {
+    const { client, mock } = setup([
+      { match: "/pulls?", respond: json([pull(), pull({ number: 2, state: "closed", merged_at: "2026-12-02T00:00:00Z", extra: 1 }), pull({ number: 1, state: "closed" })]) },
+    ]);
+    const result = await client.getPullRequests(ref, { head: "ada-demo:resurrect/kanban" });
+    const url = new URL(mock.calls[0]!.url);
+    expect(url.searchParams.get("head")).toBe("ada-demo:resurrect/kanban");
+    expect(url.searchParams.get("state")).toBe("all");
+    expect(result.ok && result.value.map((p) => [p.number, p.state])).toEqual([
+      [3, "open"],
+      [2, "merged"],
+      [1, "closed"],
+    ]);
+    expect(result.ok && result.value[0]).toMatchObject({ headRepoFullName: "ada-demo/kanban", baseRef: "main", body: "Fixes #1" });
+  });
+
+  it("reads open issues with numbers and skips pull requests", async () => {
+    const { client } = setup([
+      {
+        match: "/issues?",
+        respond: json([
+          { number: 5, created_at: "2022-01-01T00:00:00Z", comments: 0 },
+          { number: 6, created_at: "2022-01-02T00:00:00Z", comments: 2, pull_request: { url: "x" } },
+        ]),
+      },
+    ]);
+    const result = await client.getOpenIssues(ref);
+    expect(result.ok && result.value.map((i) => i.number)).toEqual([5]);
+  });
+
+  it("reads check run names and statuses of a ref", async () => {
+    const { client } = setup([
+      { match: "/check-runs", respond: json({ total_count: 1, check_runs: [{ name: "build", status: "completed", conclusion: "failure" }] }) },
+      { match: "/status", respond: json({ state: "failure", statuses: [{ context: "ci/legacy", state: "error" }] }) },
+    ]);
+    expect(await client.getCheckEntries(ref, "abc")).toEqual({
+      ok: true,
+      value: {
+        checkRuns: [{ name: "build", status: "completed", conclusion: "failure" }],
+        statuses: [{ context: "ci/legacy", state: "error" }],
+      },
+    });
+  });
+
+  it("accepts a release after the claim and ignores drafts, without reading tags", async () => {
+    const since = new Date("2026-12-01T00:00:00Z");
+    const { client, mock } = setup([
+      {
+        match: "/releases",
+        respond: json([
+          { created_at: "2026-12-03T00:00:00Z", draft: true },
+          { created_at: "2026-12-03T00:00:00Z", draft: false },
+        ]),
+      },
+    ]);
+    expect(await client.getReleasesAndTags(ref, since)).toEqual({ ok: true, value: true });
+    expect(mock.calls).toHaveLength(1);
+  });
+
+  it("falls back to the newest tag's commit date when there is no qualifying release", async () => {
+    const since = new Date("2026-12-01T00:00:00Z");
+    const routes = (date: string) => [
+      { match: "/releases", respond: json([{ created_at: "2026-11-01T00:00:00Z", draft: false }]) },
+      { match: "/tags", respond: json([{ commit: { sha: "t1" } }]) },
+      { match: "/commits/t1", respond: json({ commit: { committer: { date } } }) },
+    ];
+    expect(await setup(routes("2026-12-02T00:00:00Z")).client.getReleasesAndTags(ref, since)).toEqual({ ok: true, value: true });
+    expect(await setup(routes("2026-11-02T00:00:00Z")).client.getReleasesAndTags(ref, since)).toEqual({ ok: true, value: false });
+  });
+
+  it("reads a fork lookup with the parent name", async () => {
+    const { client } = setup([
+      { match: "/repos/ada-demo/kanban", respond: json(repoBody({ fork: true, owner: { login: "ada-demo" }, parent: { full_name: "hollow-oak/kanban" } })) },
+    ]);
+    const result = await client.getRepo({ owner: "ada-demo", name: "kanban" });
+    expect(result.ok && [result.value.fork, result.value.parentFullName]).toEqual([true, "hollow-oak/kanban"]);
+  });
+
+  it.each([
+    ["compare", (c: ReturnType<typeof setup>["client"]) => c.compareCommits(ref, "main", "a:b"), "/compare/main...a:b?per_page=100", { status: "ahead", ahead_by: 0, commits: [] }],
+    ["pulls", (c: ReturnType<typeof setup>["client"]) => c.getPullRequests(ref, { head: "a:b" }), "/pulls?", [pull()]],
+    ["releases", (c: ReturnType<typeof setup>["client"]) => c.getReleasesAndTags(ref, new Date(0)), "/releases?per_page=10", [{ created_at: "2026-12-03T00:00:00Z" }]],
+  ])("reuses the cached body on a 304 for %s", async (_name, call, path, body) => {
+    // The first call stores the ETag; the second sends it back and gets a 304.
+    const probe = setup([{ match: path, respond: json(body, 200, { etag: '"e1"' }) }]);
+    expect((await call(probe.client)).ok).toBe(true);
+    const { client, mock } = setup([{ match: path, respond: new Response(null, { status: 304 }) }]);
+    const result = await call(client);
+    expect(result.ok).toBe(true);
+    expect(headerOf(mock.calls[0]!.init, "if-none-match")).toBe('"e1"');
+  });
+
+  it("returns invalid_shape for a body that is not the expected shape", async () => {
+    const { client } = setup([{ match: "/pulls?", respond: json([{ number: "x" }]) }]);
+    expect(await client.getPullRequests(ref, { head: "a:b" })).toEqual({ ok: false, reason: "invalid_shape" });
+  });
+
+  it("records the rate limit headers of the new reads", async () => {
+    const reset = String(NOW.getTime() / 1000 + 600);
+    const { client } = setup([
+      { match: "/compare/", respond: json({ status: "ahead", ahead_by: 0, commits: [] }, 200, { "x-ratelimit-limit": "5000", "x-ratelimit-remaining": "10", "x-ratelimit-reset": reset }) },
+    ]);
+    await client.compareCommits(ref, "main", "a:b");
+    expect(client.limitedUntil("core")).not.toBeNull();
+  });
+
+  it("sends only GET requests", async () => {
+    const { client, mock } = setup([
+      { match: "/compare/", respond: json({ status: "ahead", ahead_by: 0, commits: [] }) },
+      { match: "/pulls?", respond: json([]) },
+      { match: "/releases", respond: json([]) },
+      { match: "/tags", respond: json([]) },
+      { match: "/issues?", respond: json([]) },
+      { match: "/check-runs", respond: json({ total_count: 0, check_runs: [] }) },
+      { match: "/status", respond: json({ statuses: [] }) },
+      { match: "/contents/", respond: new Response("x") },
+    ]);
+    await client.compareCommits(ref, "main", "a:b");
+    await client.getPullRequests(ref, { head: "a:b" });
+    await client.getReleasesAndTags(ref, new Date(0));
+    await client.getOpenIssues(ref);
+    await client.getCheckEntries(ref, "abc");
+    await client.getFileContent(ref, "package.json", { branch: "x" });
+    expect(mock.calls.length).toBeGreaterThan(6);
+    for (const call of mock.calls) expect(call.init?.method ?? "GET").toBe("GET");
+  });
+});

@@ -15,13 +15,18 @@ export type GithubAccess =
  * installation token, or GITHUB_TOKEN. Never a token that belongs to the visitor. The request gets its own
  * subrequest budget, with no discovery reserve because nothing else shares this invocation.
  */
-export async function openGithub(env: Bindings, now: () => Date = () => new Date()): Promise<GithubAccess> {
+export async function openGithub(
+  env: Bindings,
+  now: () => Date = () => new Date(),
+  /** Subrequests kept back for the caller's own D1 writes (a verification run keeps one for its batch). */
+  reserve = 0,
+): Promise<GithubAccess> {
   const creds = resolveCredentials(env);
   if (!creds) return { ok: false, reason: "no_credentials" };
 
-  const budget = createBudget(WEIGHTS.subrequestBudget, 0);
+  const budget = createBudget(WEIGHTS.subrequestBudget, reserve);
   const charge = (cost = 1) => {
-    if (!canSpend(budget, cost, false)) return false;
+    if (!canSpend(budget, cost, true)) return false;
     spend(budget, cost);
     return true;
   };

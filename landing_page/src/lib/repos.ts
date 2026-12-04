@@ -20,6 +20,8 @@ export type Grave = {
   score: number;
   /** Which headstone artwork to use on the card. */
   stone: "rip" | "cracked";
+  /** Raised by a soul (a merged pull request or a revived fork): shows the RISEN spirit. */
+  risen: boolean;
 };
 
 /** The haunt meter's four tiers, 25 points each. */
@@ -61,6 +63,7 @@ export function toGrave(s: GraveSummary): Grave {
     causeOfDeath: s.causeOfDeath,
     score: s.score,
     stone: stoneFor(s.id),
+    risen: s.risen,
   };
 }
 

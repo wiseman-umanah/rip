@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { graves } from "../db/schema";
+import { graves, risings } from "../db/schema";
 import type { RegistryClient } from "../github/registry-client";
 import type { RepoInfo, ScanClient } from "../github/scan-client";
 import { countUnanswered } from "../github/scan-client";
@@ -27,6 +27,7 @@ export type ScoreOutcome =
   | "revived"
   | "removed"
   | "rejected"
+  | "risen"
   | "failed"
   | "insufficient_budget"
   | "rate_limited";
@@ -78,6 +79,11 @@ export async function scoreCandidate(deps: ScoreDeps): Promise<ScoreResult> {
   const isRescan = grave.status === "active" && grave.scannedAt !== null;
 
   if (!canSpend(budget, MIN_START_COST, true)) return { outcome: "insufficient_budget" };
+
+  // A grave someone raised stays exactly as the rising left it: no rescore, no revival, no removal.
+  if (!tryCharge(budget, 1, true)) return { outcome: "insufficient_budget" };
+  const [risen] = await db.select({ id: risings.id }).from(risings).where(eq(risings.graveId, grave.id)).limit(1);
+  if (risen) return { outcome: "risen" };
 
   const stop = (failure: ScanFailure): Promise<ScoreResult> | ScoreResult => {
     if (failure.reason === "rate_limited") return { outcome: "rate_limited", retryAt: failure.retryAt };

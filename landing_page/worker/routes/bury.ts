@@ -9,6 +9,7 @@ import { scoreCandidate } from "../jobs/score-candidate";
 import { toSummary, type GraveRow } from "../lib/grave-view";
 import { openGithub } from "../lib/github-access";
 import { originAllowed } from "../lib/origin";
+import { soulAllowed, tooMany } from "../middleware/rate-limit";
 import { jsonError, requireSoul, type SoulEnv } from "../middleware/require-soul";
 
 export const bury = new Hono<SoulEnv>();
@@ -49,6 +50,7 @@ bury.post("/graves/bury", requireSoul, async (c) => {
   const now = new Date();
 
   if (!originAllowed(c.req, c.env)) return c.json(jsonError("forbidden", "Cross-origin burial refused."), 403);
+  if (!(await soulAllowed(c.env, soul.id))) return tooMany(c, 60);
 
   const body = BuryBodySchema.safeParse(await c.req.json().catch(() => null));
   if (!body.success) return c.json(jsonError("bad_request", "Send { \"repo\": \"owner/name\" }."), 400);
@@ -158,6 +160,8 @@ bury.post("/graves/bury", requireSoul, async (c) => {
       await db.delete(graves).where(eq(graves.id, row.id));
     }
 
+    // A raised grave was not touched: it is already in the graveyard.
+    if (result.outcome === "risen" && after) return c.json(toSummary(after, true), 200);
     if (result.outcome === "rejected" && result.failed) {
       return c.json(
         {

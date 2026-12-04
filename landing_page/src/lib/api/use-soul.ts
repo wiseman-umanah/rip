@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 
 import type { Me } from "../../../shared/me";
 import { logout as apiLogout } from "./auth";
-import { getMe } from "./me";
+import { deleteMe, getMe } from "./me";
 
 export type SoulState = { status: "loading" } | { status: "signed-out"; error?: true } | { status: "signed-in"; soul: Me };
 
@@ -47,6 +47,12 @@ async function logout() {
   } catch {
     // Ignored on purpose: see above.
   }
+  set(SIGNED_OUT);
+}
+
+/** Deletes the account for good, then the visitor is signed out. A failure throws and leaves the soul signed in. */
+export async function deleteAccount() {
+  await deleteMe();
   set(SIGNED_OUT);
 }
 

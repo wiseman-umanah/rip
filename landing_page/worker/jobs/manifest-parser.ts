@@ -15,12 +15,12 @@ export const PYPI_VERSION_SPEC = new RegExp(`^(?:|${PYPI_CLAUSE}(?:\\s*,\\s*${PY
 const MAX_NAME_LENGTH = 214;
 const MAX_SPEC_LENGTH = 200;
 
-function pypiKey(name: string): string {
+export function pypiKey(name: string): string {
   return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
 
-/** Removes repeats of the same package (first wins) and keeps the first 25 in declaration order. */
-function finish(entries: Dependency[], key: (name: string) => string): Dependency[] {
+/** Removes repeats of the same package (first wins) and keeps the first `cap` (25 for the scanner) in declaration order. */
+function finish(entries: Dependency[], key: (name: string) => string, cap: number): Dependency[] {
   const seen = new Set<string>();
   const out: Dependency[] = [];
   for (const entry of entries) {
@@ -28,7 +28,7 @@ function finish(entries: Dependency[], key: (name: string) => string): Dependenc
     if (seen.has(k)) continue;
     seen.add(k);
     out.push(entry);
-    if (out.length >= WEIGHTS.dependencyCap) break;
+    if (out.length >= cap) break;
   }
   return out;
 }
@@ -37,7 +37,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function parsePackageJson(text: string): Dependency[] {
+export function parsePackageJson(text: string, cap: number = WEIGHTS.dependencyCap): Dependency[] {
   try {
     const json: unknown = JSON.parse(text);
     if (!isPlainObject(json)) return [];
@@ -53,7 +53,7 @@ export function parsePackageJson(text: string): Dependency[] {
         entries.push({ name, versionSpec });
       }
     }
-    return finish(entries, (name) => name);
+    return finish(entries, (name) => name, cap);
   } catch {
     return [];
   }
@@ -72,14 +72,14 @@ function parseRequirement(raw: string): Dependency | null {
   return { name, versionSpec };
 }
 
-export function parseRequirementsTxt(text: string): Dependency[] {
+export function parseRequirementsTxt(text: string, cap: number = WEIGHTS.dependencyCap): Dependency[] {
   try {
     const entries: Dependency[] = [];
     for (const line of text.split(/\r?\n/)) {
       const entry = parseRequirement(line);
       if (entry) entries.push(entry);
     }
-    return finish(entries, pypiKey);
+    return finish(entries, pypiKey, cap);
   } catch {
     return [];
   }
@@ -112,7 +112,7 @@ function tomlStrings(body: string): string[] {
 }
 
 /** `dependencies = [...]` under `[project]` (PEP 621). Not a full TOML parser; anything odd yields []. */
-export function parsePyprojectDependencies(text: string): Dependency[] {
+export function parsePyprojectDependencies(text: string, cap: number = WEIGHTS.dependencyCap): Dependency[] {
   try {
     const lines = text.split(/\r?\n/);
     let inProject = false;
@@ -138,7 +138,7 @@ export function parsePyprojectDependencies(text: string): Dependency[] {
         const entry = parseRequirement(item);
         if (entry) entries.push(entry);
       }
-      return finish(entries, pypiKey);
+      return finish(entries, pypiKey, cap);
     }
     return [];
   } catch {
@@ -192,4 +192,51 @@ export function pickExactVersion(dep: Dependency, ecosystem: "npm" | "PyPI"): st
   }
   if (!NPM_SPEC_CHARS.test(spec)) return null;
   return lowestNpmVersion(spec);
+}
+
+/** Numeric segments of a version, ignoring a leading "v", an epoch, and any prerelease or local part. */
+function versionSegments(version: string): number[] {
+  const core = version.trim().replace(/^v/i, "").replace(/^\d+!/, "").split(/[-+]/)[0] ?? "";
+  return core.split(".").map((part) => {
+    const n = /^\d+/.exec(part);
+    return n ? Number(n[0]) : 0;
+  });
+}
+
+/** True when `lowest` is the same as or newer than `target`, comparing numeric segments (1.10.0 is above 1.9.0). */
+export function satisfiesAtLeast(lowest: string, target: string): boolean {
+  const a = versionSegments(lowest);
+  const b = versionSegments(target);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return true;
+}
+
+/** Lower bound of a PEP 440 specifier list: the highest `==`, `===`, `~=`, `>=` or `>` clause; null when there is none. */
+function lowestPypiVersion(spec: string): string | null {
+  let best: string | null = null;
+  for (const clause of spec.split(",")) {
+    const m = /^\s*(===|==|~=|>=|>)\s*([A-Za-z0-9][A-Za-z0-9.*+!_-]*)\s*$/.exec(clause);
+    if (!m) continue;
+    const version = m[2].replace(/\.?\*$/, "");
+    if (!/^\d/.test(version)) continue;
+    if (best === null || !satisfiesAtLeast(best, version)) best = version;
+  }
+  return best;
+}
+
+/**
+ * The lowest version a manifest range admits, from the text alone: exact, caret, tilde, `>=`, `~=`, `==`.
+ * `*`, `latest`, an empty spec and an upper-bound-only spec have no lower bound, so they give null.
+ */
+export function lowestAdmittedVersion(spec: string, ecosystem: "npm" | "pypi" | "PyPI"): string | null {
+  const text = spec.trim();
+  if (ecosystem !== "npm") return lowestPypiVersion(text);
+  if (!NPM_SPEC_CHARS.test(text)) return null;
+  // One alternative with no lower bound (such as "<2 || >=3") lets old versions in, so the whole range has none.
+  const alternatives = text.split("||");
+  if (alternatives.some((alt) => lowestNpmVersion(alt) === null)) return null;
+  return lowestNpmVersion(text);
 }

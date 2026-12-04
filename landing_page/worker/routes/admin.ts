@@ -36,3 +36,25 @@ admin.all("/admin/scan", async (c) => {
   }
   return c.json(await runScan(c.env));
 });
+
+/**
+ * Owner-only: throws on purpose so the owner can see an error arrive in Workers Logs ("unhandled error
+ * TestError"). Same token rules as /admin/scan.
+ */
+admin.all("/admin/test-error", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const secret = c.env.ADMIN_TOKEN?.trim();
+  if (!secret) return c.json(jsonError("not_found", "Not found."), 404);
+  if (c.req.method !== "POST") {
+    c.header("Allow", "POST");
+    return c.json(jsonError("method_not_allowed", "Use POST."), 405);
+  }
+  const match = /^Bearer (.+)$/.exec(c.req.header("Authorization") ?? "");
+  if (!match || !(await sameSecret(match[1]!, secret))) {
+    c.header("WWW-Authenticate", "Bearer");
+    return c.json(jsonError("unauthorized", "Wrong token."), 401);
+  }
+  const error = new Error("Revenant test error: if you can read this in Workers Logs, error reporting works.");
+  error.name = "TestError";
+  throw error;
+});

@@ -10,7 +10,14 @@ import { useScene } from "@/components/scene";
 import type { GraveDetails } from "../../../shared/grave";
 import { cn } from "@/lib/cn";
 import { perkById } from "@/lib/perks";
-import { questsFor, resurrect, toggleQuest, useProgress, type PerkId } from "@/lib/progress";
+import { ClaimInstructions } from "@/components/grave-panel/claim-instructions";
+import { GhostTerminal } from "@/components/grave-panel/ghost-terminal";
+import { QuestRow } from "@/components/grave-panel/quest-row";
+import { ShipCard } from "@/components/grave-panel/ship-card";
+import { useSoul } from "@/lib/api/use-soul";
+import { earnedPerks, useProgress, type PerkId } from "@/lib/progress";
+import { startSignIn } from "@/lib/start-sign-in";
+import { useQuests } from "@/lib/use-quests";
 import { deriveGrave } from "@/lib/quest-derive";
 import { SPIRIT_STYLE, TIERS, languageStyle, spiritFor, tierFor, toGrave } from "@/lib/repos";
 import { useGraveDetails } from "@/lib/use-grave-details";
@@ -147,29 +154,6 @@ function FileIcon({ className }: { className?: string }) {
   );
 }
 
-function Terminal({ lines }: { lines: string[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: "smooth" });
-  }, [lines.length]);
-  return (
-    <div
-      ref={ref}
-      className="h-[200px] overflow-y-auto rounded-2xl border border-[#1f9d4a] bg-black px-6 py-5 font-mono text-[13px] leading-relaxed text-[#22b34c] shadow-[inset_0_0_40px_rgba(34,179,76,0.08)]">
-      {lines.map((line, i) => (
-        <motion.p
-          key={i}
-          initial={{ clipPath: "inset(0 100% 0 0)" }}
-          animate={{ clipPath: "inset(0 0% 0 0)" }}
-          transition={{ delay: i < 3 ? C + 1.6 + i * 0.35 : 0.05, duration: Math.min(0.9, 0.012 * line.length + 0.15), ease: "linear" }}>
-          {line}
-        </motion.p>
-      ))}
-      <span className="caret-blink inline-block h-[1.1em] w-[0.55em] translate-y-[0.2em] bg-[#22b34c]" aria-hidden />
-    </div>
-  );
-}
-
 function PerkToast({ perk, onDone }: { perk: PerkId; onDone: () => void }) {
   const p = perkById(perk);
   useEffect(() => {
@@ -196,61 +180,73 @@ function PerkToast({ perk, onDone }: { perk: PerkId; onDone: () => void }) {
   );
 }
 
+const INSTALL_NOTES: Record<string, string> = {
+  linked: "Revenant now listens to your fork. Verdicts arrive as soon as you push.",
+  denied: "That installation belongs to another account, so it wasn't linked.",
+  unavailable: "The installation couldn't be confirmed right now. The graveyard will still check your work.",
+};
+
 /** The contents of one grave: everything in side.png, and the quests that bring it back. */
 function GraveBody({ data }: { data: GraveDetails }) {
+  const soul = useSoul();
   const progress = useProgress();
   const grave = useMemo(() => toGrave(data), [data]);
   const details = useMemo(() => deriveGrave(data), [data]);
-  const quests = questsFor(grave.id);
-  const fixed = quests.filter(Boolean).length;
-  const risen = progress.risen.includes(grave.id);
+  const q = useQuests(grave.id, soul.status);
+  const view = q.load.status === "loaded" ? q.load.view : null;
+  const signedIn = soul.status === "signed-in";
+  // Risen by anyone: the grave itself rests. The visitor's own rising shows on their ship card.
+  const risen = grave.risen || view?.risen === true;
   const spirit = SPIRIT_STYLE[spiritFor(grave, risen)];
-  const [flare, setFlare] = useState(0);
+  // The candle on the headstone flares each time a quest is verified while you watch.
+  const flare = q.justVerified?.at ?? 0;
   const [toasts, setToasts] = useState<PerkId[]>([]);
-  const [xpPops, setXpPops] = useState<Array<{ id: number; quest: number }>>([]);
-  const [rising, setRising] = useState(false);
-  const [log, setLog] = useState<string[]>(() => [
-    `$ ghost --listen ${grave.name}`,
-    "…the candle flickers. something is watching.",
-    `on branch ${details.branch} · ${fixed}/4 quests fixed`,
-  ]);
+  // Coming back from installing the app on a fork: read once; the effect below cleans the address.
+  const [installNote] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : (INSTALL_NOTES[new URL(window.location.href).searchParams.get("install") ?? ""] ?? null),
+  );
 
-  const toggle = (i: number) => {
-    if (risen) return;
-    const wasDone = quests[i];
-    const perks = toggleQuest(grave.id, i);
-    const nowFixed = fixed + (wasDone ? -1 : 1);
-    if (!wasDone) {
-      playQuestChime();
-      setFlare((f) => f + 1);
-      setXpPops((p) => [...p, { id: Date.now(), quest: i }]);
-      setLog((l) => [
-        ...l,
-        `$ ${details.command}`,
-        `✓ ${details.quests[i].title.toLowerCase()} · +${details.quests[i].xp}xp`,
-        `${nowFixed}/4 quests fixed${nowFixed === 4 ? " · the seal is weakening." : ""}`,
-      ]);
-    } else {
-      setLog((l) => [...l, `↺ reopened: ${details.quests[i].title.toLowerCase()}`, `${nowFixed}/4 quests fixed`]);
-    }
-    if (perks.length) setToasts((t) => [...t, ...perks]);
-  };
+  // A quest verified while you watch: the chime.
+  useEffect(() => {
+    if (q.justVerified) playQuestChime();
+  }, [q.justVerified]);
 
-  const ship = () => {
-    if (fixed < 4 || risen || rising) return;
-    setRising(true);
+  // The grave rises while you watch: lightning overhead and the choir. Never on first load.
+  useEffect(() => {
+    if (!q.justRose) return;
     requestStrike(1);
     playResurrection();
-    setLog((l) => [...l, `$ git push origin ${details.branch}`, "✓ merged into main", `${grave.name} has risen. the grave is quiet now.`]);
-    setTimeout(() => {
-      const perks = resurrect(grave.id, tierFor(grave.score).spirit === "banshee");
-      if (perks.length) setToasts((t) => [...t, ...perks]);
-      setRising(false);
-    }, 900);
-  };
+  }, [q.justRose]);
 
-  // Which "Needs Fix" files have been fixed: the first quest fixes the first, the second the second.
-  let fixIndex = 0;
+  // A perk earned by a live verification or rising: one toast each. Perks already held on arrival stay quiet.
+  const perksSeen = useRef<PerkId[] | null>(null);
+  useEffect(() => {
+    if (progress.status !== "loaded") return;
+    const now = earnedPerks(progress);
+    if (perksSeen.current === null) {
+      perksSeen.current = now;
+      return;
+    }
+    const fresh = now.filter((p) => !perksSeen.current!.includes(p));
+    perksSeen.current = now;
+    if (fresh.length > 0) setToasts((t) => [...t, ...fresh]);
+  }, [progress]);
+
+  // Remove `install=` from the address without a reload, so the message doesn't come back on refresh.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("install")) return;
+    url.searchParams.delete("install");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
+
+  const claimOf = (questId: number) => view?.claims?.find((c) => c.questId === questId) ?? null;
+  const claimed = (view?.quests ?? []).filter((quest) => {
+    const c = claimOf(quest.id);
+    return c !== null && c.status !== "abandoned";
+  });
+  const returnPath = `/graveyard?grave=${grave.id}`;
+  const onClaim = (questId: number) => (signedIn ? void q.claim(questId) : startSignIn(returnPath));
 
   return (
     <div className="relative">
@@ -280,6 +276,12 @@ function GraveBody({ data }: { data: GraveDetails }) {
         {data.description && <p className="mt-3 text-[15px] leading-snug break-words text-[#a3a8b8]">{data.description}</p>}
       </Reveal>
 
+      {installNote && (
+        <p role="status" className="mt-5 rounded-xl border border-[#2b3670] bg-[#11183d] px-5 py-3 font-mono text-xs text-[#8fa3e8]">
+          {installNote}
+        </p>
+      )}
+
       <div className="mt-8">
         <Cover flare={flare} risen={risen} />
       </div>
@@ -305,12 +307,14 @@ function GraveBody({ data }: { data: GraveDetails }) {
       <Reveal at={0.95} className="mt-12">
         <div className="flex items-baseline justify-between gap-4">
           <h3 className="text-lg font-semibold text-white">Repository</h3>
-          <span className="truncate text-[13px] text-white/40">{details.repo}</span>
+          <a href={`https://github.com/${details.repo}`} target="_blank" rel="noopener noreferrer" className="truncate text-[13px] text-white/40 hover:text-white/70">
+            {details.repo}
+          </a>
         </div>
         <div className="mt-1 flex items-baseline justify-between gap-4 text-[13px] text-white/40">
           <span className="truncate">{details.branch}</span>
           <span className="shrink-0">
-            {details.files} files · {Math.max(0, details.needFixing - Math.min(fixed, details.needFixing))} need fixing
+            {details.files} files · {risen ? 0 : details.needFixing} need fixing
           </span>
         </div>
         <div className="mt-5 rounded-2xl border border-[#1d2240] bg-black px-6 py-6 sm:px-10">
@@ -318,8 +322,7 @@ function GraveBody({ data }: { data: GraveDetails }) {
             <p className="py-1.5 font-mono text-sm text-white/50">The files could not be read from the grave. The quests below still stand.</p>
           )}
           {details.tree.map((node, i) => {
-            const needsFix = node.needsFix && !risen;
-            const isFixed = needsFix && fixIndex++ < fixed;
+            const needsFix = node.needsFix === true && !risen;
             return (
               <motion.div
                 key={`${node.path}-${i}`}
@@ -327,17 +330,9 @@ function GraveBody({ data }: { data: GraveDetails }) {
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: C + 1.1 + i * 0.05, duration: 0.4 }}>
-                {node.kind === "dir" ? <FolderIcon /> : <FileIcon className={needsFix && !isFixed ? "text-[#f5d020]" : "text-white/70"} />}
-                <span className={needsFix && !isFixed ? "text-[#f5d020]" : "text-white/90"}>{node.path}</span>
-                {needsFix && (
-                  <span
-                    className={cn(
-                      "ml-auto rounded-full border px-2.5 py-0.5 text-xs transition-colors",
-                      isFixed ? "border-[#34c768] text-[#34c768]" : "border-[#f5d020] text-[#f5d020]",
-                    )}>
-                    {isFixed ? "Fixed" : "Needs Fix"}
-                  </span>
-                )}
+                {node.kind === "dir" ? <FolderIcon /> : <FileIcon className={needsFix ? "text-[#f5d020]" : "text-white/70"} />}
+                <span className={needsFix ? "text-[#f5d020]" : "text-white/90"}>{node.path}</span>
+                {needsFix && <span className="ml-auto rounded-full border border-[#f5d020] px-2.5 py-0.5 text-xs text-[#f5d020]">Needs Fix</span>}
               </motion.div>
             );
           })}
@@ -345,102 +340,66 @@ function GraveBody({ data }: { data: GraveDetails }) {
         </div>
       </Reveal>
 
-      <div className="mt-6 space-y-4">
-        {details.quests.map((q, i) => (
-          <motion.button
-            key={q.title}
-            type="button"
-            role="checkbox"
-            aria-checked={quests[i]}
-            disabled={risen}
-            onClick={() => toggle(i)}
-            className={cn(
-              "relative flex w-full items-center gap-6 rounded-xl border px-5 py-4 text-left transition-colors sm:px-9",
-              quests[i] ? "border-[#2f7a4a] bg-[#0f2a22]" : "border-[#2b3670] bg-[#1a2350] enabled:hover:border-[#4b5bb0]",
-            )}
-            initial={{ opacity: 0, x: 40 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: C + 1.3 + i * 0.1, duration: 0.6, ease: EASE }}
-            whileTap={{ scale: 0.985 }}>
-            <span
-              className={cn(
-                "grid size-8 shrink-0 place-items-center rounded-md border transition-colors",
-                quests[i] ? "border-[#34c768] bg-[#34c768] text-[#05071a]" : "border-[#4b5bb0]",
-              )}
-              aria-hidden>
-              <AnimatePresence>
-                {quests[i] && (
-                  <motion.svg viewBox="0 0 20 20" className="size-5" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" exit={{ opacity: 0 }}>
-                    <motion.path d="M4.5 10.5l3.5 3.5 7.5-8" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.35 }} />
-                  </motion.svg>
-                )}
-              </AnimatePresence>
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className={cn("block font-mono text-sm font-medium [-webkit-text-stroke:0.3px_currentColor]", quests[i] ? "text-white/60 line-through decoration-[#34c768]" : "text-white")}>
-                {q.title}
-              </span>
-              <span className="mt-0.5 block font-mono text-[11px]">
-                <span className="text-[#22b34c]">{q.file}</span>
-                <span className="text-[#5b67a8]"> · $ {q.command}</span>
-              </span>
-            </span>
-            <span className={cn("font-mono text-sm font-medium", quests[i] ? "text-[#34c768]" : "text-ember")}>+{q.xp}xp</span>
-            {/* "+24xp" floats up out of the row when a quest is fixed. */}
-            <AnimatePresence>
-              {xpPops
-                .filter((p) => p.quest === i)
-                .map((p) => (
-                  <motion.span
-                    key={p.id}
-                    className="pointer-events-none absolute right-8 font-mono text-sm font-medium text-ember"
-                    initial={{ opacity: 1, y: 0 }}
-                    animate={{ opacity: 0, y: -46 }}
-                    transition={{ duration: 1.1, ease: "easeOut" }}
-                    onAnimationComplete={() => setXpPops((all) => all.filter((x) => x.id !== p.id))}
-                    aria-hidden>
-                    +{q.xp}xp
-                  </motion.span>
-                ))}
-            </AnimatePresence>
-          </motion.button>
-        ))}
-      </div>
+      <Reveal at={1.25} className="mt-12">
+        <div className="flex items-baseline justify-between gap-4">
+          <h3 className="text-lg font-semibold text-white">Quests</h3>
+          {soul.status === "signed-out" && view && view.quests.length > 0 && (
+            <button type="button" onClick={() => startSignIn(returnPath)} className="font-mono text-xs text-ember underline-offset-4 hover:underline">
+              Sign in with GitHub to take one
+            </button>
+          )}
+        </div>
+        {q.load.status === "loading" && (
+          <p role="status" className="mt-4 font-mono text-sm text-white/50">
+            Reading the grave&apos;s unfinished business…
+          </p>
+        )}
+        {q.load.status === "failed" && (
+          <div className="mt-4 flex flex-wrap items-center gap-4 rounded-xl border border-[#2b3670] bg-[#1a2350] px-6 py-5">
+            <span className="flex-1 font-mono text-sm text-white/60">The quests couldn&apos;t be read from the grave just now.</span>
+            <button type="button" onClick={q.retry} className="rounded-full border border-ember px-4 py-1.5 font-mono text-xs text-ember hover:bg-ember/10">
+              Try again
+            </button>
+          </div>
+        )}
+        {view && view.quests.length === 0 && (
+          <p className="mt-4 font-mono text-sm text-white/50">This grave asks nothing of you. Its signals show no fix we can check yet.</p>
+        )}
+        {view && view.quests.length > 0 && (
+          <div className="mt-4 space-y-4">
+            {view.quests.map((quest, i) => (
+              <QuestRow
+                key={quest.id}
+                quest={quest}
+                claim={claimOf(quest.id)}
+                signedIn={signedIn}
+                busy={q.claiming === quest.id}
+                error={q.problem?.kind === "claim" && q.problem.questId === quest.id ? q.problem.message : null}
+                celebrate={q.justVerified?.ids.includes(quest.id) === true}
+                delay={0.05 + i * 0.08}
+                onClaim={() => onClaim(quest.id)}
+                onRest={() => void q.rest(quest.id)}
+              />
+            ))}
+          </div>
+        )}
+        {view && signedIn && claimed.length > 0 && !risen && (
+          <ClaimInstructions view={view} claimed={claimed} checking={q.checking} problem={q.problem} onCheck={() => void q.check()} />
+        )}
+      </Reveal>
 
       <Reveal at={1.7} className="mt-10">
         <h3 className="text-lg font-semibold text-white">Ship it</h3>
-        {risen ? (
-          <div className="mt-4 flex items-center gap-4 rounded-xl border border-[#2f7a4a] bg-[#0f2a22] px-6 py-5 font-mono text-sm text-[#34c768]">
-            ✓ Merged. {grave.name} has risen.
-          </div>
-        ) : fixed < 4 ? (
-          <div className="mt-4 flex items-center gap-5 rounded-xl border border-[#2b3670] bg-[#1a2350] px-6 py-5 sm:px-9">
-            <svg viewBox="0 0 24 24" className="size-6 shrink-0 text-[#5b67a8]" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden>
-              <rect x="5" y="10.5" width="14" height="10" rx="2" />
-              <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
-              <circle cx="12" cy="15.5" r="1.3" fill="currentColor" />
-            </svg>
-            <span className="flex-1 font-mono text-sm text-[#5b67a8]">Fix all 4 quests to unlock push &amp; merge</span>
-            <span className="font-mono text-sm text-white">{fixed}/4</span>
-          </div>
+        {view ? (
+          <ShipCard view={view} graveName={grave.name} signedIn={signedIn} />
         ) : (
-          <motion.button
-            type="button"
-            onClick={ship}
-            disabled={rising}
-            className="cta-glow mt-4 flex w-full items-center justify-center gap-3 rounded-xl bg-ember px-6 py-5 font-mono text-[15px] font-medium text-white"
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}>
-            {rising ? "The earth is moving…" : "Push & merge — raise the dead"}
-          </motion.button>
+          <div className="mt-4 h-[66px] rounded-xl border border-[#2b3670] bg-[#1a2350]/50" aria-hidden />
         )}
       </Reveal>
 
       <Reveal at={1.9} className="mt-10">
         <p className="mb-3 font-mono text-[13px] text-[#8fa3e8]">Terminal</p>
-        <Terminal lines={log} />
+        <GhostTerminal graveName={grave.name} view={view} signedIn={signedIn} />
       </Reveal>
 
       <AnimatePresence>

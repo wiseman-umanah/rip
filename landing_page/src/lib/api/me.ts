@@ -10,3 +10,8 @@ export async function getMe(): Promise<Me | null> {
     throw e;
   }
 }
+
+/** Deletes the account and everything tied to it on the server (204). Throws on any failure. */
+export function deleteMe(): Promise<void> {
+  return request("/api/me", null, { method: "DELETE" });
+}
