@@ -3,6 +3,7 @@
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AuthBanner } from "@/components/auth-banner";
 import { Cursor } from "@/components/cursor";
 import { GravePanel } from "@/components/grave-panel/grave-panel";
 import { Haunting } from "@/components/haunting";
@@ -133,6 +134,7 @@ function Stage({ initial }: { initial: SceneName }) {
         transition={{ delay: 2, duration: 0.8 }}>
         <SoundToggle />
       </motion.div>
+      <AuthBanner />
       <Cursor />
     </SceneContext>
   );

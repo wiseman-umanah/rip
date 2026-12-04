@@ -6,23 +6,39 @@
     "dev": "next dev",
     "build": "next build",
     "start": "pnpm dlx serve@14 out -l 3000",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply revenant --local",
+    "db:migrate:remote": "wrangler d1 migrations apply revenant --remote",
+    "cf-typegen": "wrangler types"
   },
   "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.23",
     "motion": "14.14.0",
     "next": "16.4.6",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.2",
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@tailwindcss/turbopack": "4.3.5",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "fast-check": "^4.11.0",
+    "jsdom": "^31.0.1",
     "tailwindcss": "4.3.5",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.170.0"
   },
   "packageManager": "pnpm@12.15.0"
 }

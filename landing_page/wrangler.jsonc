@@ -1,11 +1,34 @@
-// Used only if you deploy as a Cloudflare Worker (Workers & Pages → Create → Import a repository).
+// Cloudflare Worker: serves the static site from ./out and the API under /api/*.
 // Cloudflare Pages ignores this file; there you just set the build output directory to `out`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "revenant",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
+  // Deploys are production unless .dev.vars says ENVIRONMENT=development (it overrides this locally).
+  "vars": { "ENVIRONMENT": "production" },
   "assets": {
     "directory": "./out",
-    "not_found_handling": "404-page"
-  }
+    "not_found_handling": "404-page",
+    // Worker code runs only for the API; every other path is answered straight from ./out.
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "revenant",
+      // PLACEHOLDER: the owner replaces this with the id printed by `wrangler d1 create revenant`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      // PLACEHOLDER: the owner replaces this with the id printed by `wrangler kv namespace create CACHE`.
+      "id": "00000000000000000000000000000000"
+    }
+  ]
+  // Secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET) are never written here:
+  // `wrangler secret put` in production, .dev.vars locally.
 }

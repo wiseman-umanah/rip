@@ -16,6 +16,65 @@ pnpm build && pnpm start   # serves the static export in out/
 | ---------------------- | ----------------------------------------------------------------------- |
 | `NEXT_PUBLIC_SITE_URL` | Public origin, used to make the OG image URL absolute                   |
 
+## Backend setup
+
+The API is a Cloudflare Worker (`worker/`, Hono + D1 + KV) that also serves the static site. Everything in this
+section is an **Owner action**: creating the GitHub App, `wrangler login` and `wrangler d1 create` are done by you,
+not by Kiro. No real secret goes in any tracked file.
+
+### 1. Create the GitHub App
+
+GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
+
+- **Name:** Revenant (or any free name). **Homepage URL:** your production URL.
+- **Callback URLs:** `http://localhost:8787/api/auth/callback` and `https://<production-host>/api/auth/callback`.
+- **Request user authorization (OAuth) during installation:** enabled (used by the phase 3 installation flow).
+- **Webhook:** inactive for this phase.
+- **Permissions:** read-only only (no write access to anything).
+- Create the app, then **Generate a new client secret** and copy the client id and secret.
+
+### 2. Cloudflare resources
+
+```bash
+pnpm wrangler login
+pnpm wrangler d1 create revenant            # copy database_id into wrangler.jsonc
+pnpm wrangler kv namespace create CACHE     # copy id into wrangler.jsonc
+pnpm db:generate                            # only when worker/db/schema.ts changes
+pnpm db:migrate:local                       # local D1 (state in .wrangler/, git-ignored)
+pnpm db:migrate:remote                      # production D1
+pnpm wrangler secret put GITHUB_CLIENT_ID
+pnpm wrangler secret put GITHUB_CLIENT_SECRET
+```
+
+### 3. Local variables (`.dev.vars`, git-ignored)
+
+Copy `.dev.vars.example` to `.dev.vars`:
+
+| Key                    | Purpose                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------- |
+| `GITHUB_CLIENT_ID`     | Client id of the GitHub App                                                                       |
+| `GITHUB_CLIENT_SECRET` | Client secret of the GitHub App                                                                   |
+| `ENVIRONMENT`          | `development` for local cookies and CORS. Anything else (the `production` default) is production |
+| `FRONTEND_ORIGIN`      | Optional, development only, `http://localhost:<port>`. Set it only when you run `pnpm dev`        |
+
+`FRONTEND_ORIGIN` is used only when it is set. With it, sign-in returns to that origin and CORS allows it. Without
+it, the Worker redirects same-origin and sends no CORS allow-origin, which is what you want for `wrangler dev` alone.
+
+### 4. Run and deploy
+
+```bash
+pnpm dev                          # Next on :3000; run `pnpm wrangler dev` too and set FRONTEND_ORIGIN
+pnpm build && pnpm wrangler dev   # single-origin rehearsal of production on :8787 (leave FRONTEND_ORIGIN unset)
+pnpm wrangler deploy              # deploy
+```
+
+For `pnpm dev`, set `NEXT_PUBLIC_API_ORIGIN=http://localhost:8787` (see `.env.example`).
+
+### Tests
+
+`pnpm test` runs Vitest. The Worker tests use `@cloudflare/vitest-plugin` (renamed from
+`@cloudflare/vitest-pool-workers`).
+
 ## How it fits together
 
 `/`, `/graveyard` and `/profile` render the same `Experience` (`components/experience.tsx`) with a different starting scene.

@@ -1,0 +1,4 @@
+# Kiro run logs (scripts/kiro.sh)
+.kiro/runs/
+# Local Worker secrets
+.dev.vars

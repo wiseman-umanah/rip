@@ -1,0 +1,34 @@
+# Revenant — roadmap to live
+
+Goal: nothing simulated. Real souls (GitHub sign-in), real graves (abandoned repos), real quests verified against
+GitHub, real progress, perks and notifications. The frontend experience stays exactly as cinematic as it is.
+
+## How each phase is built (with Kiro)
+
+1. **Brief** — the phase goals, scope and acceptance criteria: `.kiro/specs/NN-<phase>/brief.md`.
+2. **Spec** — Kiro (spec mode) turns the brief into `requirements.md` (EARS), `design.md` and `tasks.md`.
+3. **Review** — the spec is checked against the brief and the codebase, and corrected before any code is written.
+4. **Build** — Kiro implements the tasks, a few at a time (`scripts/kiro.sh <phase> task-N …`).
+5. **Verify** — after each batch: lint, type check, build, tests, a read of the diff, and a check that nothing was
+   committed. Problems go back to Kiro as a fix run.
+6. **Owner checkpoint** — the owner tries it, then commits.
+
+Kiro reads `.kiro/steering/` (product, tech, structure, house rules) on every run. Every run is logged in
+`.kiro/runs/` (git-ignored).
+
+## Phases
+
+| # | Phase | Delivers | Status |
+| --- | --- | --- | --- |
+| 1 | [Souls: sign-in & real users](../.kiro/specs/01-auth/brief.md) | Worker + `/api`, D1, GitHub App sign-in, sessions, stored avatar, real top bar & profile header, signed-out state | Implemented, awaiting Owner setup (GitHub App, D1, KV, secrets) |
+| 2 | [A real graveyard](../.kiro/specs/02-graveyard/brief.md) | Scanner cron, haunt scoring, cause of death, graves API, real file trees, server search | Brief ready |
+| 3 | [Real quests](../.kiro/specs/03-quests/brief.md) | Quest generation, claims, verification (API + webhooks), PR detection, rising | Brief ready |
+| 4 | [Progression](../.kiro/specs/04-progression/brief.md) | XP ledger, levels, perks, streaks, activity grid, notifications | Brief ready |
+| 5 | [Launch](../.kiro/specs/05-launch/brief.md) | Staging/prod, monitoring, rate limits, privacy & terms, tests, performance, domain | Brief ready |
+
+## Owner-only actions
+
+- Create the GitHub App (settings provided in phase 1) and share its ids/keys as Worker secrets.
+- `wrangler login`; create the D1 database and KV namespace on your Cloudflare account.
+- Pick the domain. Approve privacy policy & terms text.
+- Commit after each phase checkpoint.

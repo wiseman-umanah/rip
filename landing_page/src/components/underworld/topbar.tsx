@@ -7,12 +7,15 @@ import { useEffect, useRef, useState } from "react";
 import ghost1Img from "@/assets/ghost1.webp";
 import candleImg from "@/assets/perks/candle.webp";
 import ravenImg from "@/assets/perks/raven.webp";
+import { GithubMark } from "@/components/github-mark";
 import { RevenantLogo } from "@/components/revenant-logo";
 import { useScene } from "@/components/scene";
+import { useSoul } from "@/lib/api/use-soul";
+import { AVATARS } from "@/lib/avatars";
 import { cn } from "@/lib/cn";
 import { NOTICES, type Notice } from "@/lib/notifications";
 import { playBellToll, playWhoosh } from "@/lib/sound";
-import { USER, userAvatar } from "@/lib/user";
+import { useStartSignIn } from "@/lib/start-sign-in";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -100,24 +103,143 @@ function Notifications({ onClose }: { onClose: () => void }) {
   );
 }
 
-/**
- * The visitor's pill in the top-right: a bell that tolls and swings when pressed, and their
- * avatar, title and handle, which open the profile.
- */
-function UserPill({ delay }: { delay: number }) {
-  const { go, scene } = useScene();
-  const [open, setOpen] = useState(false);
-  const [seen, setSeen] = useState(false);
+/** The pill's bell: tolls and swings when pressed, and swings once on arrival. */
+function Bell({ delay, seen, open, onRing }: { delay: number; seen: boolean; open: boolean; onRing: () => void }) {
   const [bellScope, animateBell] = useAnimate();
-  const avatar = userAvatar();
 
   const ring = () => {
     playBellToll();
     if (bellScope.current) {
       animateBell(bellScope.current, { rotate: [0, 22, -18, 12, -8, 4, 0] }, { duration: 1.2, ease: "easeOut" });
     }
-    setSeen(true);
-    setOpen((o) => !o);
+    onRing();
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={ring}
+      aria-label={`Notifications${seen ? "" : `, ${NOTICES.length} new`}`}
+      aria-expanded={open}
+      className="relative grid size-10 place-items-center rounded-full border border-ember/70 bg-ember/10 text-ember transition-colors hover:bg-ember/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember">
+      <motion.span
+        ref={bellScope}
+        className="grid size-6 place-items-center rounded-full bg-ember text-[#05071a]"
+        style={{ transformOrigin: "50% 15%" }}
+        initial={{ rotate: 0 }}
+        // On arrival the bell swings once, as if someone just walked past it.
+        animate={{ rotate: [0, 18, -14, 9, -5, 0] }}
+        transition={{ delay: delay + 0.6, duration: 1.4 }}>
+        <BellIcon className="size-4" />
+      </motion.span>
+      {!seen && <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-[#e5372b] ring-2 ring-[#05071a]" aria-hidden />}
+    </button>
+  );
+}
+
+/** What the pill holds once someone is signed in: the bell, their avatar, name and login, and a way out. */
+function SoulPill({
+  delay,
+  soul,
+  seen,
+  open,
+  onRing,
+  onSignOut,
+}: {
+  delay: number;
+  soul: { name: string; login: string; avatarIndex: number };
+  seen: boolean;
+  open: boolean;
+  onRing: () => void;
+  onSignOut: () => void;
+}) {
+  const { go, scene } = useScene();
+
+  return (
+    <>
+      <Bell delay={delay} seen={seen} open={open} onRing={onRing} />
+
+      <button
+        type="button"
+        onClick={() => {
+          if (scene === "profile") return;
+          playWhoosh(0.6);
+          go("profile");
+        }}
+        aria-label="Your profile"
+        aria-current={scene === "profile" ? "page" : undefined}
+        className="flex min-w-0 items-center gap-2.5 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember">
+        <motion.span
+          id="topbar-avatar"
+          className="relative block size-10 shrink-0 overflow-hidden rounded-[10px]"
+          initial={{ scale: 0, rotate: -20 }}
+          animate={{ scale: 1, rotate: 0 }}
+          transition={{ delay: delay + 0.25, type: "spring", stiffness: 260, damping: 16 }}>
+          <Image src={AVATARS[soul.avatarIndex]} alt="" fill sizes="40px" unoptimized className="object-cover" />
+        </motion.span>
+        <span className="hidden min-w-0 max-w-[150px] leading-tight min-[420px]:block">
+          <span className="block truncate font-mono text-[13px] font-medium text-white [-webkit-text-stroke:0.3px_currentColor]">{soul.name}</span>
+          <span className="block truncate font-mono text-[13px] text-white/85">{soul.login}</span>
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onSignOut}
+        aria-label="Sign out"
+        title="Sign out"
+        className="grid size-8 shrink-0 place-items-center rounded-full border border-white/20 text-white/60 transition-colors hover:border-ember/70 hover:text-ember focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember">
+        <svg
+          viewBox="0 0 24 24"
+          className="size-4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.8}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden>
+          <path d="M9 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H9M14 8l4 4-4 4M18 12H9.5" />
+        </svg>
+      </button>
+    </>
+  );
+}
+
+/** The signed-out invitation: same shell as the user pill, a GitHub mark in the bell's ember ring. */
+function SignInPill() {
+  const startSignIn = useStartSignIn();
+  return (
+    <button
+      type="button"
+      onClick={() => startSignIn()}
+      aria-label="Sign in with GitHub"
+      className="flex items-center gap-3 rounded-full text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember">
+      <span className="grid size-10 shrink-0 place-items-center rounded-full border border-ember/70 bg-ember/10 text-ember transition-colors group-hover:bg-ember/20">
+        <GithubMark className="size-5" />
+      </span>
+      <span className="hidden font-mono text-[13px] font-medium text-white [-webkit-text-stroke:0.3px_currentColor] min-[420px]:block">
+        Sign in with GitHub
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The visitor's pill in the top-right. Signed in, it holds the bell and their GitHub avatar, name
+ * and login (which open the profile). Signed out, it invites them to sign in. While we're still
+ * asking who they are, the empty shell keeps its place so nothing shifts when the answer arrives.
+ */
+function UserPill({ delay }: { delay: number }) {
+  const soul = useSoul();
+  // After signing out, the signed-out pill arrives with the same entrance as the rest of the bar.
+  const [justSignedOut, setJustSignedOut] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(false);
+
+  const signOut = () => {
+    setJustSignedOut(true);
+    setOpen(false);
+    void soul.logout();
   };
 
   return (
@@ -126,51 +248,37 @@ function UserPill({ delay }: { delay: number }) {
       initial={{ opacity: 0, x: 40, filter: "blur(6px)" }}
       animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
       transition={{ delay, duration: 0.9, ease: EASE }}>
-      <div className="flex h-[58px] items-center gap-3 rounded-full border border-white/70 bg-[#05071a]/60 py-2 pr-5 pl-2 backdrop-blur-sm">
-        <button
-          type="button"
-          onClick={ring}
-          aria-label={`Notifications${seen ? "" : `, ${NOTICES.length} new`}`}
-          aria-expanded={open}
-          className="relative grid size-10 place-items-center rounded-full border border-ember/70 bg-ember/10 text-ember transition-colors hover:bg-ember/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember">
-          <motion.span
-            ref={bellScope}
-            className="grid size-6 place-items-center rounded-full bg-ember text-[#05071a]"
-            style={{ transformOrigin: "50% 15%" }}
-            initial={{ rotate: 0 }}
-            // On arrival the bell swings once, as if someone just walked past it.
-            animate={{ rotate: [0, 18, -14, 9, -5, 0] }}
-            transition={{ delay: delay + 0.6, duration: 1.4 }}>
-            <BellIcon className="size-4" />
-          </motion.span>
-          {!seen && <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-[#e5372b] ring-2 ring-[#05071a]" aria-hidden />}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (scene === "profile") return;
-            playWhoosh(0.6);
-            go("profile");
-          }}
-          aria-label="Your profile"
-          aria-current={scene === "profile" ? "page" : undefined}
-          className="flex items-center gap-2.5 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember">
-          <motion.span
-            id="topbar-avatar"
-            className="relative block size-10 overflow-hidden rounded-[10px]"
-            initial={{ scale: 0, rotate: -20 }}
-            animate={{ scale: 1, rotate: 0 }}
-            transition={{ delay: delay + 0.25, type: "spring", stiffness: 260, damping: 16 }}>
-            <Image src={avatar} alt="" fill sizes="40px" unoptimized className="object-cover" />
-          </motion.span>
-          <span className="hidden leading-tight min-[420px]:block">
-            <span className="block font-mono text-[13px] font-medium text-white [-webkit-text-stroke:0.3px_currentColor]">{USER.title}</span>
-            <span className="block font-mono text-[13px] text-white/85">{USER.handle}</span>
-          </span>
-        </button>
+      <div
+        className={cn(
+          "group flex h-[58px] items-center gap-3 rounded-full border border-white/70 bg-[#05071a]/60 py-2 pr-5 pl-2 backdrop-blur-sm",
+          soul.status === "loading" && "w-[58px] min-[420px]:w-[216px]",
+        )}
+        aria-busy={soul.status === "loading" || undefined}>
+        {soul.status === "signed-in" && (
+          <SoulPill
+            delay={delay}
+            soul={soul.soul}
+            seen={seen}
+            open={open}
+            onRing={() => {
+              setSeen(true);
+              setOpen((o) => !o);
+            }}
+            onSignOut={signOut}
+          />
+        )}
+        {soul.status === "signed-out" && (
+          <motion.div
+            key="signed-out"
+            className="flex items-center"
+            initial={justSignedOut ? { opacity: 0, x: 40, filter: "blur(6px)" } : false}
+            animate={{ opacity: 1, x: 0, filter: "blur(0px)" }}
+            transition={{ duration: 0.9, ease: EASE }}>
+            <SignInPill />
+          </motion.div>
+        )}
       </div>
-      <AnimatePresence>{open && <Notifications onClose={() => setOpen(false)} />}</AnimatePresence>
+      <AnimatePresence>{soul.status === "signed-in" && open && <Notifications onClose={() => setOpen(false)} />}</AnimatePresence>
     </motion.div>
   );
 }
