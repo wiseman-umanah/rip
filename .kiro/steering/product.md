@@ -46,8 +46,11 @@ ghostly laugh when a grave opens.
 1. **Risen** = a pull request from the user's `resurrect/<name>` branch is merged upstream (full reward). A revived
    fork (all quests verified, CI green, a release tagged) also counts as risen, with a smaller reward, because many
    abandoned repos have no one left to merge.
-2. **Browsing is public.** Landing and graveyard need no account. GitHub sign-in is asked at "Open Grave → Start
-   quest" (and from the top bar). Never break the cinematic transitions to force sign-in.
+2. **"Light the Candle" is the sign-in.** (Owner decision, changed 2026-12-04.) On the landing page, a signed-out visitor
+   who lights the candle goes straight to GitHub sign-in after the lightning strike and the start of the camera push;
+   GitHub returns them to `/graveyard` with its normal entrance. Signed-in visitors get the usual in-app transition.
+   If the backend can't be reached, fall back to entering the graveyard so the site never dead-ends. The top bar's
+   "Sign in with GitHub" pill and the profile prompt remain for anyone who reaches other scenes signed out.
 3. **Graves come from** automatic discovery (a scheduled scanner over GitHub search) plus owners "burying" their own
    repos to ask for help.
 4. **Read-only GitHub App.** We never write to anyone's GitHub. Users fork and push themselves; we verify through the

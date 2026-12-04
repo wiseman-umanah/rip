@@ -325,3 +325,33 @@ Language: TypeScript (strict, no `any`), as used by the design.
   ]
 }
 ```
+
+
+## Follow-up tasks (owner feedback after the first real sign-in)
+
+- [x] 15. "Light the Candle" starts GitHub sign-in (steering `product.md`, decision 2)
+  - [x] 15.1 In `src/components/hero.tsx` (`Cta`), read `useSoul()`. **Signed in:** keep today's flow exactly (strike,
+    whoosh, `go("graveyard")`). **Signed out:** play the strike and whoosh, let the hero's camera push begin, then call
+    `startSignIn("/graveyard")` so the browser leaves for GitHub under the ember veil. **Loading:** wait for the soul
+    state (at most ~1.5 s), then decide; if it is still unknown or `/api/me` errored, fall back to `go("graveyard")`.
+  - [x] 15.2 `startSignIn` must not get stuck: reset its "leaving" flag (and remove the veil) on `pageshow` when the
+    page is restored from the back/forward cache, so pressing Back from GitHub leaves a working page.
+  - [x] 15.3 Tests (jsdom, mocked `useSoul`/`startSignIn`/`go`): signed in → `go("graveyard")` and no sign-in;
+    signed out → `startSignIn("/graveyard")`; error → `go("graveyard")`. Keep reduced-motion behaviour.
+  - [x] 15.4 Update `requirements.md` (Requirement 14.8 and the signed-out notes) to match the new decision.
+
+- [x] 16. Always tell GitHub which callback to use
+  - [x] 16.1 `/api/auth/login` adds `redirect_uri` = `<request origin>/api/auth/callback` to the authorize URL, and
+    `exchangeCode()` sends the same `redirect_uri`. Without it GitHub falls back to the app's *first* registered
+    callback (localhost), which sent a production sign-in to localhost.
+  - [x] 16.2 Tests: the authorize URL carries the request-origin callback (for both a production host and
+    `localhost:8787`); the token exchange body includes the same `redirect_uri`.
+  - [x] 16.3 README "Backend setup": every deployment's callback URL must be registered in the GitHub App (local and
+    production), and "Request user authorization (OAuth) during installation" stays **off** until phase 3 (an
+    install-initiated callback has no `state` and would be rejected). Fix the README where it says otherwise.
+
+- [x] 17. Local dev defaults
+  - [x] 17.1 In `.dev.vars.example`, comment out `FRONTEND_ORIGIN` and explain: set it only when running `pnpm dev`
+    on :3000 against `wrangler dev`; with `wrangler dev` alone, leave it unset. Mirror this in the README.
+
+- [x] 18. Verification: `pnpm lint`, `npx tsc --noEmit`, `pnpm test`, `pnpm build` from `landing_page/`.

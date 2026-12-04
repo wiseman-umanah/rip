@@ -253,7 +253,11 @@ Decisions made by the owner for this phase:
 5. THE Static_Site SHALL keep every existing sound, animation and reduced-motion handling that exists before this phase.
 6. WHILE the visitor has requested reduced motion, THE new sign-in elements SHALL appear without motion-based animation, as the existing elements do.
 7. THE Static_Site SHALL stay a static export (`output: "export"`) and SHALL NOT use Next.js features that require a server.
-8. WHEN the visitor browses `/`, `/graveyard` or a grave without signing in, THE Static_Site SHALL show no sign-in prompt that blocks the view.
+8. WHEN the visitor browses `/graveyard` or a grave without signing in, THE Static_Site SHALL show no sign-in prompt that blocks the view.
+9. WHEN a signed-out visitor lights the candle on `/`, THE Experience SHALL play the strike and the whoosh, start the camera push, and then start GitHub sign-in with return path `/graveyard`; GitHub SHALL return the visitor to `/graveyard` with its normal entrance.
+10. WHEN a signed-in visitor lights the candle, THE Experience SHALL enter the graveyard exactly as before, without starting sign-in.
+11. WHILE the Soul_Hook reports `loading` when the candle is lit, THE Experience SHALL wait at most 1.5 seconds for the state; IF the state is still unknown, or the Soul_Hook reports `signed-out` with an error flag, THEN THE Experience SHALL enter the graveyard without sign-in.
+12. WHEN the browser restores the page from the back/forward cache after leaving for GitHub, THE Static_Site SHALL remove the sign-in veil and allow sign-in to be started again.
 
 ### Requirement 15: Secrets and configuration
 
