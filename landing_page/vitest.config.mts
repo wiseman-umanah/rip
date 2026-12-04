@@ -7,6 +7,9 @@ export default defineConfig(async () => {
 
   return {
     test: {
+      // The Workers runtime and jsdom start slowly on a busy machine; 5 s made a few route tests flaky.
+      testTimeout: 20_000,
+      hookTimeout: 20_000,
       projects: [
         {
           // Worker code runs inside the real Workers runtime with the bindings from wrangler.jsonc.

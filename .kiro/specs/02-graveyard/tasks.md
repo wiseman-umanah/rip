@@ -363,3 +363,18 @@ House rules apply to every task: no git operations, no dependency version change
   ]
 }
 ```
+
+## Follow-up tasks (first production runs)
+
+Production evidence (2026-12-04): cron runs at 15:30 and 15:40 UTC searched the slices `1000-* 2008` and `1000-* 2009`
+and found nothing — GitHub has no 1000+-star repos whose last push was in 2008/2009 — while `1000-* 2023` and
+`1000-* 2024` each return thousands, ~20 of every 30 passing `qualifiesAsCandidate`. Slices are taken oldest-first, so
+the first runs search empty decades.
+
+- [x] 20. Newest-first discovery
+  - [x] 20.1 Take slices **newest date window first** within each star band (high-star bands first, as now). Change the
+    ordering where the next slice is chosen (`nextSlice` / its SQL `ORDER BY`), not the stored ids, so the slices
+    already in production keep working without a migration.
+  - [x] 20.2 Tests: with slices for several years in one band, the newest `todo` window is chosen first; band order is
+    unchanged; a finished slice is never picked again.
+  - [x] 20.3 Verification: `pnpm lint`, `npx tsc --noEmit`, `pnpm test`, `pnpm build` from `landing_page/`.

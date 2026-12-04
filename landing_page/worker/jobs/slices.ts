@@ -2,7 +2,7 @@ import { monthsBefore } from "./criteria";
 import { WEIGHTS } from "./weights";
 
 // A Search_Slice is a pushed-date window crossed with a star window. Its id sorts so that the
-// highest-star band comes first, then older dates: `<band>|<from>|<to>|<minStars>-<maxStars or *>`.
+// highest-star band comes first; discovery then takes the newest date first: `<band>|<from>|<to>|<minStars>-<maxStars or *>`.
 export type SliceSpec = { band: number; from: string; to: string; minStars: number; maxStars: number | null };
 
 const DAY = 86_400_000;
@@ -51,7 +51,8 @@ export function buildInitialSlices(now: Date): SliceSpec[] {
       slices.push({ band, from: `${year}-01-01`, to, minStars, maxStars });
     });
   }
-  return slices.sort((a, b) => (sliceId(a) < sliceId(b) ? -1 : 1));
+  // Same order discovery reads them in: band first, then the newest window first.
+  return slices.sort((a, b) => a.band - b.band || (a.from < b.from ? 1 : a.from > b.from ? -1 : 0) || (sliceId(a) < sliceId(b) ? -1 : 1));
 }
 
 /** True for one day and one star value, the end of the line (R5.8). */

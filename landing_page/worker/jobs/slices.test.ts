@@ -9,8 +9,11 @@ describe("slices", () => {
     expect(slices).toHaveLength(4 * 18);
     expect(Math.max(...slices.map((s) => Date.parse(s.to)))).toBeLessThan(Date.parse("2025-12-04"));
     const ids = slices.map(sliceId);
-    expect(ids).toEqual([...ids].sort());
-    expect(ids[0]).toBe("0|2008-01-01|2008-12-31|1000-*");
+    expect(ids[0]).toBe("0|2025-01-01|2025-12-03|1000-*");
+    expect(slices.slice(0, 18).map((s) => s.from.slice(0, 4))).toEqual(
+      Array.from({ length: 18 }, (_, i) => String(2025 - i)),
+    );
+    expect(slices.map((s) => s.band)).toEqual([...slices.map((s) => s.band)].sort());
     expect(new Set(ids).size).toBe(ids.length);
   });
 

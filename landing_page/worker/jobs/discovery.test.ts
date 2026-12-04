@@ -25,7 +25,7 @@ function setup(routes: MockRoute[]) {
 
 const allGraves = () => db().select().from(graves).orderBy(graves.id);
 const slices = () => db().select().from(scanSlices).orderBy(scanSlices.id);
-const FIRST = "0|2008-01-01|2008-12-31|1000-*";
+const FIRST = "0|2025-01-01|2025-12-03|1000-*";
 
 async function seedSlice(id: string, state: "todo" | "done", pageNo = 1) {
   await db().insert(scanSlices).values({ id, query: `q-${id}`, page: pageNo, state });
@@ -37,7 +37,7 @@ describe("starting and slicing", () => {
     const result = await run();
     expect(result).toEqual({ searches: 1, stop: "done_for_run" });
     const q = new URL(mock.calls[0]!.url).searchParams.get("q")!;
-    expect(q).toContain("stars:1000..* pushed:2008-01-01..2008-12-31");
+    expect(q).toContain("stars:1000..* pushed:2025-01-01..2025-12-03");
     expect(q).toContain("archived:false mirror:false template:false");
     expect(new URL(mock.calls[0]!.url).searchParams.get("per_page")).toBe(String(WEIGHTS.searchPerPage));
     expect((await db().select().from(discoveryCycle))[0]?.startedAt).toEqual(NOW);
@@ -52,7 +52,7 @@ describe("starting and slicing", () => {
     await run();
     const ids = (await slices()).map((s) => s.id);
     expect(ids).not.toContain(FIRST);
-    expect(ids).toContain("0|2008-01-01|2008-07-01|1000-*");
+    expect(ids).toContain("0|2025-01-01|2025-06-18|1000-*");
     expect(await allGraves()).toHaveLength(0);
   });
 
@@ -64,6 +64,24 @@ describe("starting and slicing", () => {
     await run();
     expect((await slices())[0]).toMatchObject({ id: atom, state: "todo", page: 2 });
     expect(await allGraves()).toHaveLength(WEIGHTS.searchPerPage);
+  });
+});
+
+describe("slice order", () => {
+  it("takes the newest todo window of the top band first, never a done one, and keeps band order", async () => {
+    await seedSlice("0|2009-01-01|2009-12-31|1000-*", "todo");
+    await seedSlice("0|2024-01-01|2024-12-31|1000-*", "todo");
+    await seedSlice("0|2025-01-01|2025-12-03|1000-*", "done");
+    await seedSlice("1|2025-01-01|2025-12-03|200-999", "todo");
+    const { run, mock } = setup([searchRoute(page(0, []))]);
+    const searched = async () => {
+      await run();
+      return new URL(mock.calls.at(-1)!.url).searchParams.get("q");
+    };
+    expect(await searched()).toBe("q-0|2024-01-01|2024-12-31|1000-*");
+    expect(await searched()).toBe("q-0|2009-01-01|2009-12-31|1000-*");
+    expect(await searched()).toBe("q-1|2025-01-01|2025-12-03|200-999");
+    expect(mock.calls).toHaveLength(3);
   });
 });
 

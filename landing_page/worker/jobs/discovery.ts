@@ -25,6 +25,10 @@ export type DiscoveryDeps = {
   sleep?: (ms: number) => Promise<void>;
 };
 
+// High-star band first (the id's leading digit), then the newest date window (the `from` date after the first
+// `|`), so the first runs search years that have repos. Reads the stored id, so no migration is needed.
+const sliceOrder = [sql`substr(${scanSlices.id}, 1, 1) asc`, sql`substr(${scanSlices.id}, 3, 10) desc`, asc(scanSlices.id)] as const;
+
 type SliceRow = typeof scanSlices.$inferSelect;
 
 /** What the search query cannot express: license declared, an open issue, public, and the basics again. */
@@ -75,7 +79,7 @@ export async function runDiscoveryStep(
       .select()
       .from(scanSlices)
       .where(ne(scanSlices.state, "done"))
-      .orderBy(asc(scanSlices.id))
+      .orderBy(...sliceOrder)
       .limit(1);
 
     if (!slice) {
