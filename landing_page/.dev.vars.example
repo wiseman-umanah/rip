@@ -7,3 +7,13 @@ ENVIRONMENT=development
 # go back to it. With `wrangler dev` alone (or `pnpm build && pnpm wrangler dev`), leave it unset.
 # Must be http://localhost:<port>.
 # FRONTEND_ORIGIN=http://localhost:3000
+# Optional: lets you call POST /api/admin/scan with `Authorization: Bearer <this value>` to run one scan batch.
+# Leave it unset and that route answers 404. Use a long random string; in production set it with `wrangler secret put ADMIN_TOKEN`.
+# ADMIN_TOKEN=
+# Scanner credentials (phase 2). Use the GitHub App set below, or GITHUB_TOKEN alone. If both are set, the App wins.
+# GITHUB_APP_ID=123456
+# Private key in PKCS#8 form (-----BEGIN PRIVATE KEY-----). On one line, write the line breaks as \n.
+# GITHUB_APP_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+# GITHUB_APP_INSTALLATION_ID=12345678
+# Fallback: a fine-grained personal access token with public read-only access (no permissions added). Works in every environment.
+# GITHUB_TOKEN=github_pat_your-token

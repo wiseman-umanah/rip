@@ -30,7 +30,7 @@ export default defineConfig(async () => {
           test: {
             name: "worker",
             include: ["worker/**/*.test.ts"],
-            setupFiles: ["./worker/test/apply-migrations.ts"],
+            setupFiles: ["./worker/test/apply-migrations.ts", "./worker/test/fetch-guard.ts"],
           },
         },
         {

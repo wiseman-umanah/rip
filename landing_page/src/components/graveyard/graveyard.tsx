@@ -1,12 +1,12 @@
 "use client";
 
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { GraveCard } from "@/components/graveyard/grave-card";
 import { useScene } from "@/components/scene";
+import { useGravesStore } from "@/lib/graves-store";
 import { useProgress } from "@/lib/progress";
-import { GRAVES, spiritFor } from "@/lib/repos";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
@@ -15,6 +15,11 @@ const EASE = [0.22, 1, 0.36, 1] as const;
  * logo's flight (1.25s) overlaps the start, so the page assembles around it as it lands. When
  * coming back from the profile (`quick`), everything starts about a second sooner.
  */
+/** How long the visitor must stop typing before the server is asked. */
+const SEARCH_DEBOUNCE_MS = 300;
+/** Placeholder headstones shown while the first page is on its way. */
+const PLACEHOLDERS = 10;
+
 const T = { title: 1.0, subtitle: 1.6, status: 1.9, cards: 1.5 };
 
 function Title({ text, start }: { text: string; start: number }) {
@@ -100,20 +105,35 @@ export function Graveyard({ quick }: { quick: boolean }) {
     return () => clearTimeout(t);
   }, [shift]);
 
-  const graves = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return GRAVES;
-    return GRAVES.filter((g) =>
-      [g.name, g.owner, g.language, g.causeOfDeath, spiritFor(g, progress.risen.includes(g.id)), String(g.born)].some((v) =>
-        v.toLowerCase().includes(q),
-      ),
-    );
-  }, [query, progress.risen]);
+  const store = useGravesStore();
+  const { graves, totals, status, more, nextCursor, params } = store;
 
-  const spirits = graves.map((g) => spiritFor(g, progress.risen.includes(g.id)));
-  const banshees = spirits.filter((s) => s === "banshee").length;
-  const risen = spirits.filter((s) => s === "risen").length;
-  const status = `> showing ${graves.length}/${GRAVES.length} spirits · ${banshees} banshee${banshees === 1 ? "" : "s"} · ${risen} risen`;
+  // The first visit asks at once (sharing the landing prefetch); later changes wait for the typing to stop.
+  const askedOnce = useRef(false);
+  const { search, prefetchFirstPage } = store;
+  useEffect(() => {
+    const q = query.trim();
+    const ask = () => (q ? search({ query: q }) : void prefetchFirstPage());
+    if (!askedOnce.current) {
+      askedOnce.current = true;
+      ask();
+      return;
+    }
+    const t = setTimeout(ask, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [query, search, prefetchFirstPage]);
+
+  const waiting = graves.length === 0 && (status === "idle" || status === "loading");
+  const failed = status === "error";
+  const risenHere = graves.filter((g) => progress.risen.includes(g.id)).length;
+  const banshees = totals.banshees;
+  const status_line = waiting
+    ? "> summoning the restless…"
+    : failed && graves.length === 0
+      ? "> the spirits are silent"
+      : `> showing ${totals.matching}/${totals.all} spirits · ${banshees} banshee${banshees === 1 ? "" : "s"} · ${totals.risen + risenHere} risen`;
+  const searched = params.query ?? "";
+  const entrance = (y: number) => (reduceMotion ? { initial: false as const } : { initial: { opacity: 0, y }, animate: { opacity: 1, y: 0 } });
 
   return (
     <motion.main
@@ -127,7 +147,7 @@ export function Graveyard({ quick }: { quick: boolean }) {
         transition={{ delay: at(T.subtitle), duration: 0.8, ease: EASE }}>
         Abandoned open-source projects, waiting for someone to finish what they started.
       </motion.p>
-      <StatusLine text={status} start={at(T.status)} />
+      <StatusLine text={status_line} start={at(T.status)} />
 
       <ul className="mt-14 grid grid-cols-1 gap-[22px] min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         <AnimatePresence mode="popLayout" propagate>
@@ -141,15 +161,53 @@ export function Graveyard({ quick }: { quick: boolean }) {
               <GraveCard
                 grave={grave}
                 risen={progress.risen.includes(grave.id)}
-                delay={introDone || reduceMotion ? 0 : at(T.cards) + i * 0.09}
+                delay={reduceMotion ? 0 : introDone ? Math.min((i % 20) * 0.05, 0.6) : at(T.cards) + i * 0.09}
                 onOpen={() => openGrave(grave.id)}
               />
             </motion.li>
           ))}
         </AnimatePresence>
       </ul>
-      {graves.length === 0 && (
-        <p className="mt-10 font-mono text-sm text-white/50">No spirit answers to “{query}”. The dead keep their secrets.</p>
+      {waiting && (
+        <ul role="status" aria-label="Digging up the graves" className="mt-14 grid grid-cols-1 gap-[22px] min-[480px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          {Array.from({ length: PLACEHOLDERS }, (_, i) => (
+            <li key={i} aria-hidden className="h-[340px] rounded-[28px] bg-[#0a0c20] p-4 motion-safe:animate-pulse">
+              <div className="mx-auto mt-10 h-[96px] w-[122px] rounded-t-[50px] bg-white/5" />
+              <div className="mx-auto mt-8 h-4 w-2/3 rounded bg-white/5" />
+              <div className="mx-auto mt-3 h-3 w-5/6 rounded bg-white/5" />
+            </li>
+          ))}
+        </ul>
+      )}
+      {failed && (
+        <motion.div role="alert" className="mt-10 flex flex-wrap items-center gap-4 font-mono text-sm text-white/60" {...entrance(10)}>
+          <span>The gravedigger lost the path. The dead are out of reach for now.</span>
+          <button
+            type="button"
+            onClick={store.retry}
+            className="rounded-full border border-ember px-5 py-2 text-ember outline-offset-2 hover:bg-ember/10 focus-visible:outline-2 focus-visible:outline-ember">
+            Try again
+          </button>
+        </motion.div>
+      )}
+      {status === "loaded" && graves.length === 0 &&
+        (searched ? (
+          <p className="mt-10 font-mono text-sm text-white/50">No spirit answers to “{searched}”. The dead keep their secrets.</p>
+        ) : (
+          <p className="mt-10 font-mono text-sm text-white/50">No graves have been dug yet. The ground is still.</p>
+        ))}
+      {nextCursor && !failed && (
+        <motion.div className="mt-12 flex flex-wrap items-center justify-center gap-4 pb-6" {...entrance(10)}>
+          {more === "error" && <span role="alert" className="font-mono text-sm text-white/60">The earth would not give way.</span>}
+          <button
+            type="button"
+            onClick={more === "error" ? store.retry : store.loadMore}
+            disabled={more === "loading"}
+            aria-busy={more === "loading"}
+            className="h-11 rounded-full border border-ember px-8 font-mono text-sm text-ember outline-offset-2 hover:bg-ember/10 focus-visible:outline-2 focus-visible:outline-ember disabled:opacity-60">
+            {more === "loading" ? "Digging…" : more === "error" ? "Dig deeper — try again" : "Dig deeper"}
+          </button>
+        </motion.div>
       )}
     </motion.main>
   );

@@ -1,9 +1,13 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { devFrontendOrigin, type AppEnv } from "./env";
+import { admin } from "./routes/admin";
 import { auth } from "./routes/auth";
+import { bury } from "./routes/bury";
+import { gravesRoutes } from "./routes/graves";
 import { health } from "./routes/health";
 import { me } from "./routes/me";
+import { scheduled } from "./jobs/scheduled";
 
 export function errorBody(code: string, message: string) {
   return { error: { code, message } };
@@ -24,6 +28,10 @@ export function createApp(extraRoutes?: (app: Hono<AppEnv>) => void) {
   app.route("/api", health);
   app.route("/api", me);
   app.route("/api/auth", auth);
+  // bury before graves: "/graves/bury" must not be read as a grave id.
+  app.route("/api", bury);
+  app.route("/api", gravesRoutes);
+  app.route("/api", admin);
 
   app.notFound((c) => c.json(errorBody("not_found", "Not found."), 404));
 
@@ -40,4 +48,5 @@ export function createApp(extraRoutes?: (app: Hono<AppEnv>) => void) {
   return app;
 }
 
-export default createApp();
+// The Hono app answers `fetch`; the cron trigger calls `scheduled`. Same object, so tests keep using `app.request`.
+export default Object.assign(createApp(), { scheduled });

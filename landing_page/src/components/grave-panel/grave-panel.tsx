@@ -2,15 +2,18 @@
 
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import graveCoverImg from "@/assets/grave-cover.webp";
 import { BREACH_AT, BREACH_DURATION, WallBreach, breachClip, makeBreach } from "@/components/grave-panel/wall-breach";
 import { useScene } from "@/components/scene";
+import type { GraveDetails } from "../../../shared/grave";
 import { cn } from "@/lib/cn";
 import { perkById } from "@/lib/perks";
 import { questsFor, resurrect, toggleQuest, useProgress, type PerkId } from "@/lib/progress";
-import { LANGUAGE_STYLE, SPIRIT_STYLE, TIERS, findGrave, graveDetails, silentDays, spiritFor, tierFor, type Grave } from "@/lib/repos";
+import { deriveGrave } from "@/lib/quest-derive";
+import { SPIRIT_STYLE, TIERS, languageStyle, spiritFor, tierFor, toGrave } from "@/lib/repos";
+import { useGraveDetails } from "@/lib/use-grave-details";
 import { playLaugh, playQuestChime, playResurrection, playStoneCrack, playWhoosh } from "@/lib/sound";
 import { requestStrike } from "@/lib/strike";
 
@@ -194,9 +197,10 @@ function PerkToast({ perk, onDone }: { perk: PerkId; onDone: () => void }) {
 }
 
 /** The contents of one grave: everything in side.png, and the quests that bring it back. */
-function GraveBody({ grave }: { grave: Grave }) {
+function GraveBody({ data }: { data: GraveDetails }) {
   const progress = useProgress();
-  const details = graveDetails(grave);
+  const grave = useMemo(() => toGrave(data), [data]);
+  const details = useMemo(() => deriveGrave(data), [data]);
   const quests = questsFor(grave.id);
   const fixed = quests.filter(Boolean).length;
   const risen = progress.risen.includes(grave.id);
@@ -254,7 +258,7 @@ function GraveBody({ grave }: { grave: Grave }) {
         <motion.span layout className={cn("rounded-full px-3.5 py-1 font-mono text-xs", spirit.className)}>
           {spirit.label}
         </motion.span>
-        <span className={cn("rounded-full border px-3 py-0.5 font-mono text-xs", LANGUAGE_STYLE[grave.language])}>{grave.language}</span>
+        <span className={cn("rounded-full border px-3 py-0.5 font-mono text-xs", languageStyle(grave.language))}>{grave.language}</span>
       </Reveal>
 
       <h2 id="grave-title" className="mt-4 font-mono text-[34px] leading-none font-medium tracking-tight break-all text-white [-webkit-text-stroke:1.2px_currentColor] sm:text-[44px]">
@@ -273,6 +277,7 @@ function GraveBody({ grave }: { grave: Grave }) {
         <p className="mt-3 font-mono text-lg text-[#9aa3b8]">
           Born {grave.born} · † {grave.died} · ★ {grave.stars}
         </p>
+        {data.description && <p className="mt-3 text-[15px] leading-snug break-words text-[#a3a8b8]">{data.description}</p>}
       </Reveal>
 
       <div className="mt-8">
@@ -282,7 +287,9 @@ function GraveBody({ grave }: { grave: Grave }) {
       <Reveal at={0.55} className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
         {[
           ["Cause of death", grave.causeOfDeath],
-          ["Silent for", `${silentDays(grave).toLocaleString()} days`],
+          ["Silent for", `${data.silentDays.toLocaleString()} days`],
+          ["License", data.license ?? "None declared"],
+          ["Default branch", data.defaultBranch],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl border border-[#2a3566] bg-[#151d45]/60 px-5 py-4">
             <p className="font-mono text-xs tracking-wider text-[#8fa3e8] uppercase">{label}</p>
@@ -307,6 +314,9 @@ function GraveBody({ grave }: { grave: Grave }) {
           </span>
         </div>
         <div className="mt-5 rounded-2xl border border-[#1d2240] bg-black px-6 py-6 sm:px-10">
+          {!data.treeAvailable && (
+            <p className="py-1.5 font-mono text-sm text-white/50">The files could not be read from the grave. The quests below still stand.</p>
+          )}
           {details.tree.map((node, i) => {
             const needsFix = node.needsFix && !risen;
             const isFixed = needsFix && fixIndex++ < fixed;
@@ -331,6 +341,7 @@ function GraveBody({ grave }: { grave: Grave }) {
               </motion.div>
             );
           })}
+          {data.treeTruncated && <p className="pt-2 font-mono text-xs text-white/40">…and more files than the crypt can show.</p>}
         </div>
       </Reveal>
 
@@ -441,8 +452,37 @@ function GraveBody({ grave }: { grave: Grave }) {
   );
 }
 
+/** What the panel shows while the details are on their way, or when there are none to show. */
+function GraveNotice({ id, state, onClose }: { id: string; state: "loading" | "empty" | "error"; onClose: () => void }) {
+  const text =
+    state === "loading"
+      ? ["Unearthing the grave…", "The candle flickers while the dead are counted."]
+      : state === "empty"
+        ? ["This grave is empty", "No spirit rests under that name."]
+        : ["The grave would not open", "The gravedigger could not reach it. Try again in a moment."];
+  return (
+    <Reveal at={0} className="pt-6">
+      <h2 id="grave-title" className="font-mono text-[28px] leading-tight font-medium break-all text-white sm:text-[36px]">
+        {text[0]}
+      </h2>
+      <p role={state === "loading" ? "status" : undefined} className="mt-3 font-mono text-sm text-[#9aa3b8]">
+        {text[1]} <span className="text-white/30">{id}</span>
+      </p>
+      {state !== "loading" && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-8 rounded-full border border-ember px-6 py-2.5 font-mono text-sm text-ember outline-offset-2 hover:bg-ember/10 focus-visible:outline-2 focus-visible:outline-ember">
+          Back to the graveyard
+        </button>
+      )}
+    </Reveal>
+  );
+}
+
 /** One opened grave: the backdrop, the breach and the panel. */
-function Panel({ grave, onClose }: { grave: Grave; onClose: () => void }) {
+function Panel({ id, onClose }: { id: string; onClose: () => void }) {
+  const loaded = useGraveDetails(id);
   const reduceMotion = useReducedMotion();
   const [breach] = useState(makeBreach);
   const [clip] = useState(() => breachClip(breach));
@@ -508,7 +548,7 @@ function Panel({ grave, onClose }: { grave: Grave; onClose: () => void }) {
           exit={{ clipPath: clip.close, transition: { duration: 0.7, times: [0, 0.3, 1], ease: [0.6, 0, 0.8, 0.4] } }}
           transition={{ delay: reduceMotion ? 0 : BREACH_AT, duration: reduceMotion ? 0.01 : BREACH_DURATION, times: [0, 0.35, 0.75, 1], ease: [0.3, 0, 0.2, 1] }}>
           <div className="h-full overflow-y-auto overscroll-contain px-5 pt-16 pb-28 sm:px-[clamp(24px,5.5vw,80px)]">
-            <GraveBody grave={grave} />
+            {loaded.status === "loaded" ? <GraveBody data={loaded.details} /> : <GraveNotice id={id} state={loaded.status} onClose={onClose} />}
           </div>
           <button
             ref={closeRef}
@@ -536,6 +576,6 @@ function Panel({ grave, onClose }: { grave: Grave; onClose: () => void }) {
  */
 export function GravePanel() {
   const { scene, grave: id, closeGrave } = useScene();
-  const grave = scene === "graveyard" ? findGrave(id) : null;
-  return <AnimatePresence>{grave && <Panel key={grave.id} grave={grave} onClose={closeGrave} />}</AnimatePresence>;
+  const open = scene === "graveyard" ? id : null;
+  return <AnimatePresence>{open && <Panel key={open} id={open} onClose={closeGrave} />}</AnimatePresence>;
 }

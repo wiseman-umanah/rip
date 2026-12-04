@@ -79,3 +79,51 @@ describe("Worker app", () => {
     }
   });
 });
+
+describe("graves routes on the app", () => {
+  const dev = { ...env, ENVIRONMENT: "development", FRONTEND_ORIGIN: "http://localhost:3000" };
+
+  it("answers 405 with an Allow header for the wrong method on each new route", async () => {
+    const cases: Array<[string, string, string]> = [
+      ["POST", "/api/graves", "GET"],
+      ["DELETE", "/api/graves/a--b", "GET"],
+      ["GET", "/api/graves/bury", "POST"],
+    ];
+    for (const [method, path, allow] of cases) {
+      const res = await app.request(path, { method }, env);
+      expect(res.status, `${method} ${path}`).toBe(405);
+      expect(res.headers.get("allow")).toBe(allow);
+      expect(await res.json()).toEqual({ error: { code: "method_not_allowed", message: expect.any(String) } });
+    }
+  });
+
+  it("returns the dev CORS headers on the new routes", async () => {
+    for (const path of ["/api/graves", "/api/graves/a--b"]) {
+      const res = await app.request(path, { headers: { Origin: "http://localhost:3000" } }, dev);
+      expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
+      expect(res.headers.get("access-control-allow-credentials")).toBe("true");
+    }
+    const preflight = await app.request(
+      "/api/graves/bury",
+      { method: "OPTIONS", headers: { Origin: "http://localhost:3000", "Access-Control-Request-Method": "POST" } },
+      dev,
+    );
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
+    const prod = await app.request("/api/graves", { headers: { Origin: "http://localhost:3000" } }, { ...env, ENVIRONMENT: "production" });
+    expect(prod.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("answers a failing graves query with the 500 body and no stack or binding detail", async () => {
+    const broken = { ...env, DB: { prepare: () => { throw new Error("D1 exploded at /srv/secret-path"); }, batch: () => { throw new Error("D1 exploded at /srv/secret-path"); } } };
+    const res = await app.request("/api/graves", {}, broken as unknown as typeof env);
+    expect(res.status).toBe(500);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ error: { code: "internal_error", message: "Something went wrong." } });
+    expect(text).not.toContain("secret-path");
+  });
+
+  it("leaves the phase 1 routes working", async () => {
+    expect((await app.request("/api/health", {}, env)).status).toBe(200);
+    expect((await app.request("/api/me", {}, env)).status).toBe(401);
+  });
+});

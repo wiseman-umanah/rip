@@ -12,7 +12,8 @@ import { AVATARS } from "@/lib/avatars";
 import { cn } from "@/lib/cn";
 import { PERKS } from "@/lib/perks";
 import { earnedPerks, questsFixed, questsFor, useProgress } from "@/lib/progress";
-import { GRAVES, SPIRIT_STYLE, spiritFor } from "@/lib/repos";
+import { useGravesStore } from "@/lib/graves-store";
+import { SPIRIT_STYLE, spiritFor } from "@/lib/repos";
 import { USER } from "@/lib/user";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -262,7 +263,12 @@ export function Profile({ quick }: { quick: boolean }) {
   const earned = earnedPerks();
   const level = Math.floor(xp / 250) + 1;
   const toNext = (xp % 250) / 250;
-  const tending = GRAVES.filter((g) => questsFor(g.id).some(Boolean) || progress.risen.includes(g.id));
+  // Only graves loaded this visit can be listed; an id the store never saw is left out quietly.
+  const { byId } = useGravesStore();
+  const tendedIds = new Set([...Object.keys(progress.quests), ...progress.risen]);
+  const tending = [...tendedIds]
+    .map((id) => byId.get(id))
+    .filter((g): g is NonNullable<typeof g> => !!g && (questsFor(g.id).some(Boolean) || progress.risen.includes(g.id)));
 
   const signedIn = soul.status === "signed-in";
   // What the heading says: the soul's name, a placeholder when nobody is signed in, nothing while we ask.

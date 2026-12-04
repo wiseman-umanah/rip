@@ -5,6 +5,7 @@ import { createContext, use, useEffect, useState, type ReactNode } from "react";
 
 import { Ghost } from "@/components/ghost";
 import { loadImage } from "@/lib/assets";
+import { prefetchFirstPage } from "@/lib/graves-store";
 import { startLoaderAmbience, useSoundState } from "@/lib/sound";
 /** Long enough for the ghost to drift once and the counter to read; short enough not to annoy. */
 const MIN_MS = 1800;
@@ -81,9 +82,11 @@ let launchedOnce = false;
 
 /**
  * Shows the ghost loader until `assets` (everything the first screen paints) and the fonts are
- * ready, then fades it away so the page can play its entrance.
+ * ready, then fades it away so the page can play its entrance. On a direct graveyard visit
+ * (`waitForGraves`) the first page of graves is awaited too; if it fails or is late, the cap lifts
+ * the curtain and the scene shows its own loading or error state.
  */
-export function LaunchProvider({ assets, children }: { assets: string[]; children: ReactNode }) {
+export function LaunchProvider({ assets, waitForGraves = false, children }: { assets: string[]; waitForGraves?: boolean; children: ReactNode }) {
   const [launched, setLaunched] = useState(launchedOnce);
   const [progress, setProgress] = useState(0);
 
@@ -91,7 +94,7 @@ export function LaunchProvider({ assets, children }: { assets: string[]; childre
     if (launchedOnce) return;
     let done = false;
     let loaded = 0;
-    const total = assets.length + 1;
+    const total = assets.length + 1 + (waitForGraves ? 1 : 0);
     const tick = () => {
       loaded += 1;
       if (!done) setProgress(loaded / total);
@@ -109,7 +112,10 @@ export function LaunchProvider({ assets, children }: { assets: string[]; childre
       }, 450);
     };
 
-    const work = Promise.all([...assets.map((src) => loadImage(src).then(tick)), document.fonts.ready.then(tick)]);
+    const parts = [...assets.map((src) => loadImage(src).then(tick)), document.fonts.ready.then(tick)];
+    // The store never rejects its first-page promise, but a failure must never hold the curtain.
+    if (waitForGraves) parts.push(prefetchFirstPage().then(tick, tick));
+    const work = Promise.all(parts);
     const minWait = new Promise((resolve) => setTimeout(resolve, MIN_MS));
     Promise.all([work, minWait]).then(finish);
     const cap = setTimeout(finish, MAX_MS);
@@ -117,7 +123,7 @@ export function LaunchProvider({ assets, children }: { assets: string[]; childre
       done = true;
       clearTimeout(cap);
     };
-  }, [assets]);
+  }, [assets, waitForGraves]);
 
   return (
     <LaunchContext value={launched}>

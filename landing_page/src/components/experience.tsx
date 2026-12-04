@@ -14,6 +14,7 @@ import { SCENE_PATH, SceneContext, sceneFromLocation, type SceneApi, type SceneN
 import { SoundToggle } from "@/components/sound-toggle";
 import { Underworld } from "@/components/underworld/underworld";
 import { GRAVEYARD_ASSETS, LANDING_ASSETS, PROFILE_ASSETS, loadImage } from "@/lib/assets";
+import { prefetchFirstPage } from "@/lib/graves-store";
 import { startHymn, useSoundState } from "@/lib/sound";
 
 /**
@@ -95,6 +96,12 @@ function Stage({ initial }: { initial: SceneName }) {
       .forEach((src) => void loadImage(src));
   }, [launched]);
 
+  // Landing visitors are probably headed for the graveyard: start fetching its first page now.
+  // Nothing waits on it, so the landing animation is untouched.
+  useEffect(() => {
+    if (launched && initial === "landing") void prefetchFirstPage();
+  }, [launched, initial]);
+
   // The hymn hums under the thunder for the whole visit, through every scene.
   useEffect(() => {
     if (launched && sound === "on") return startHymn();
@@ -143,7 +150,7 @@ function Stage({ initial }: { initial: SceneName }) {
 /** The whole site: one continuous experience, so moving between pages is a camera move, not a load. */
 export function Experience({ initial }: { initial: SceneName }) {
   return (
-    <LaunchProvider assets={ASSETS[initial]}>
+    <LaunchProvider assets={ASSETS[initial]} waitForGraves={initial === "graveyard"}>
       <Stage initial={initial} />
     </LaunchProvider>
   );

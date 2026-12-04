@@ -8,6 +8,7 @@
     "start": "pnpm dlx serve@14 out -l 3000",
     "lint": "eslint",
     "test": "vitest run",
+    "scan:local": "node scripts/scan-local.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply revenant --local",
     "db:migrate:remote": "wrangler d1 migrations apply revenant --remote",

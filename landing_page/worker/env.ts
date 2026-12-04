@@ -26,6 +26,13 @@ export interface Bindings {
   GITHUB_CLIENT_SECRET: string;
   ENVIRONMENT?: string;
   FRONTEND_ORIGIN?: string;
+  // Scanner credentials (phase 2). All optional: phase 1 routes never read them.
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_APP_INSTALLATION_ID?: string;
+  GITHUB_TOKEN?: string;
+  /** Owner-only secret for POST /api/admin/scan. Unset means that route answers 404. */
+  ADMIN_TOKEN?: string;
 }
 
 export type AppEnv = {
@@ -71,4 +78,47 @@ export function devFrontendOrigin(env: Bindings): string | undefined {
   if (!isDevelopment(env) || !env.FRONTEND_ORIGIN) return undefined;
   const parsed = DevFrontendOrigin.safeParse(env.FRONTEND_ORIGIN);
   return parsed.success ? parsed.data : undefined;
+}
+
+// ---- Scanner credentials (R1.5-R1.8) ----
+// Checked when the first scanner operation starts, never when the Worker starts, so phase 1
+// routes keep working with none of these set.
+
+export type AppCredentials =
+  | { kind: "app"; appId: string; privateKeyPem: string; installationId: string }
+  | { kind: "fallback"; token: string };
+
+const PKCS8_HEADER = "-----BEGIN PRIVATE KEY-----";
+
+// A key pasted into .dev.vars or `wrangler secret put` often arrives with literal "\n" instead of newlines.
+const normalizePem = (raw: string): string => (raw.includes("\n") ? raw : raw.replace(/\\n/g, "\n"));
+
+const AppSetSchema = z.object({
+  appId: z.string().trim().min(1),
+  privateKeyPem: z.string().transform(normalizePem).pipe(z.string().includes(PKCS8_HEADER)),
+  installationId: z.string().trim().regex(/^\d+$/),
+});
+const TokenSchema = z.string().trim().min(1);
+
+/**
+ * The GitHub App when its full set is present and well formed, otherwise the personal token
+ * (accepted in every environment), otherwise null. App credentials win when both exist.
+ */
+export function resolveCredentials(env: Bindings): AppCredentials | null {
+  const app = AppSetSchema.safeParse({
+    appId: env.GITHUB_APP_ID,
+    privateKeyPem: env.GITHUB_APP_PRIVATE_KEY,
+    installationId: env.GITHUB_APP_INSTALLATION_ID,
+  });
+  if (app.success) return { kind: "app", ...app.data };
+  const token = TokenSchema.safeParse(env.GITHUB_TOKEN);
+  return token.success ? { kind: "fallback", token: token.data } : null;
+}
+
+/** Names only, never values: what to tell the owner to set when no credentials work. */
+export function missingCredentialKeys(env: Partial<Bindings>): string[] {
+  const appKeys = ["GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID"] as const;
+  if (env.GITHUB_TOKEN) return [];
+  const missing = appKeys.filter((key) => !env[key]);
+  return missing.length === 0 ? [] : [...missing, "or GITHUB_TOKEN"];
 }

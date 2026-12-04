@@ -17,7 +17,7 @@ import candleImg from "@/assets/candle.webp";
 import tombstone1Img from "@/assets/tombstone1.webp";
 import tombstone2Img from "@/assets/tombstone2.webp";
 import { cn } from "@/lib/cn";
-import { LANGUAGE_STYLE, SPIRIT_STYLE, spiritFor, type Grave } from "@/lib/repos";
+import { SPIRIT_STYLE, languageStyle, spiritFor, type Grave } from "@/lib/repos";
 import { playGraveRumble } from "@/lib/sound";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
@@ -134,7 +134,7 @@ export function GraveCard({ grave, risen, delay, onOpen }: { grave: Grave; risen
         aria-hidden
       />
 
-      <span className={cn("absolute top-4 right-4 rounded-full border px-3 py-0.5 font-mono text-xs", LANGUAGE_STYLE[grave.language])}>
+      <span className={cn("absolute top-4 right-4 max-w-[45%] truncate rounded-full border px-3 py-0.5 font-mono text-xs", languageStyle(grave.language))}>
         {grave.language}
       </span>
 

@@ -33,7 +33,8 @@ GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
 - **Request user authorization (OAuth) during installation:** leave it **off** until phase 3. An install-initiated
   callback carries no `state`, so the Worker would reject it.
 - **Webhook:** inactive for this phase.
-- **Permissions:** read-only only (no write access to anything).
+- **Permissions:** read-only only (no write access to anything). The scanner's permissions are listed in
+  [Scanner setup](#scanner-setup-phase-2).
 - Create the app, then **Generate a new client secret** and copy the client id and secret.
 
 ### 2. Cloudflare resources
@@ -73,6 +74,145 @@ pnpm wrangler deploy              # deploy
 ```
 
 For `pnpm dev`, set `NEXT_PUBLIC_API_ORIGIN=http://localhost:8787` (see `.env.example`).
+
+## Scanner setup (phase 2)
+
+The scanner finds abandoned repos and scores them. Like everything above, **these are Owner actions**: Kiro never
+creates the key, installs the app, runs `wrangler secret put`, applies a remote migration or runs the live check.
+No real value goes in a tracked file.
+
+### 1. Permissions to add to the GitHub App
+
+GitHub App settings → Permissions & events → Repository permissions. All are **Read-only**:
+
+| Permission | Why the scanner needs it |
+| ---------- | ------------------------ |
+| Metadata   | Repository facts (stars, license, archived, fork, language). GitHub grants it to every app. |
+| Contents   | File trees, the latest commits (last human activity) and the dependency manifest (`package.json`, `requirements.txt`, `pyproject.toml`). |
+| Issues     | The oldest open issues and pull requests, to count the ones nobody answered. |
+| Actions    | Build state of the default branch. |
+
+If the build state still comes back empty after the live check below, also add read-only **Checks** and
+**Commit statuses**. Saving new permissions asks the installation's owner to accept them.
+
+### 2. Private key and install
+
+1. In the App settings, **Generate a private key**. GitHub downloads a `.pem` file in PKCS#1 form
+   (`-----BEGIN RSA PRIVATE KEY-----`).
+2. The Worker reads PKCS#8, so convert it:
+   ```bash
+   openssl pkcs8 -topk8 -nocrypt -in downloaded-key.pem -out revenant-key-pkcs8.pem
+   ```
+   The result starts with `-----BEGIN PRIVATE KEY-----`. Keep it outside the repo.
+3. **Install App** (left menu of the App settings) → install it on your own account. All repositories is fine, the
+   scanner only reads public data.
+4. The installation id is the number at the end of the URL of the installation's settings page,
+   `https://github.com/settings/installations/<installation id>`. The App id is on the App's settings page ("About").
+5. Store them as Worker secrets (each command asks for the value):
+   ```bash
+   pnpm wrangler secret put GITHUB_APP_ID
+   pnpm wrangler secret put GITHUB_APP_INSTALLATION_ID
+   pnpm wrangler secret put GITHUB_APP_PRIVATE_KEY < revenant-key-pkcs8.pem
+   ```
+   Optional: `pnpm wrangler secret put ADMIN_TOKEN` (see "Seeding the graveyard").
+
+### 3. New `.dev.vars` keys
+
+Names and meaning only. Copy the commented lines from `.dev.vars.example` and fill them in.
+
+| Key                          | Purpose |
+| ---------------------------- | ------- |
+| `GITHUB_APP_ID`              | Id of the GitHub App |
+| `GITHUB_APP_PRIVATE_KEY`     | The PKCS#8 key. On one line, write line breaks as `\n` |
+| `GITHUB_APP_INSTALLATION_ID` | Id of the App's installation on your account |
+| `GITHUB_TOKEN`               | Optional fallback, accepted in every environment. Used only when the App set above is incomplete |
+| `ADMIN_TOKEN`                | Optional. Enables `POST /api/admin/scan`. Unset means that route answers 404 |
+
+Creating `GITHUB_TOKEN`: GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** →
+Generate. Resource owner: you. Repository access: **Public repositories** (read-only). Add no other permission.
+
+### 4. Live smoke check (Owner)
+
+Phase 2 assumes that an installation token can read **other owners' public repos** and call **search**. GitHub's docs
+do not state it, so check it once with real credentials:
+
+```bash
+pnpm db:migrate:local
+pnpm build
+pnpm scan:local
+```
+
+Read the last log line, `scan run: stop=<reason> requests=<n> scored=<n>`:
+
+- `requests` above 0 and no `rate_limited` or `no_credentials`: the credentials work for search and public repos.
+- `stop=no_credentials`: the keys are missing or malformed (the PEM must be PKCS#8).
+- `stop=rate_limited` or `scored=0` on every run, or 403/404 in the log: the installation token cannot do it. Remove
+  the three `GITHUB_APP_*` keys, set `GITHUB_TOKEN` instead and run it again. The same applies in production:
+  `pnpm wrangler secret put GITHUB_TOKEN`, then delete the App secrets, so the token is the one in use.
+
+### 5. Database
+
+```bash
+pnpm db:migrate:local             # applies migrations/0001_graves.sql (and 0000) to the local D1
+pnpm db:migrate:remote            # the same on production: wrangler d1 migrations apply revenant --remote
+```
+
+### 6. Running a scan
+
+```bash
+pnpm scan:local                   # one scan batch against the local D1 (needs `pnpm build` once)
+```
+
+`scan:local` starts `wrangler dev --test-scheduled`, fires the scheduled handler once and stops. With no credentials
+it prints the missing key names and exits with a non-zero status. To drive it by hand instead:
+
+```bash
+pnpm wrangler dev --test-scheduled
+curl "http://localhost:8787/__scheduled?cron=*%2F10+*+*+*+*"
+```
+
+### 7. Seeding the graveyard (`POST /api/admin/scan`)
+
+After the first deploy the cron fills the graveyard slowly. To go faster, set `ADMIN_TOKEN` and call the route. Each
+call runs exactly one scan batch (the cron's entry point) with its own budget and answers
+`{ "requestsUsed": n, "stop": "...", "gravesScored": n }`. Without `ADMIN_TOKEN` the route answers 404; a wrong token
+answers 401. The token is compared in constant time and never logged.
+
+```bash
+for i in $(seq 1 20); do
+  curl -s -X POST -H "Authorization: Bearer $ADMIN_TOKEN" https://<production-host>/api/admin/scan
+  echo
+  sleep 5
+done
+```
+
+Stop when `stop` is `rate_limited`, or when it is `no_work` for several calls in a row.
+
+### 8. Schedule and request budget
+
+`wrangler.jsonc` sets one cron, `*/10 * * * *` (6 runs an hour). Each run order: rescan graves that are due, score
+pending candidates, then one discovery search page.
+
+- **Workers Free:** 50 subrequests per invocation (fetch, KV and D1 calls all count). `subrequestBudget` in
+  `worker/jobs/weights.ts` is **45**, and **6** of them are kept for discovery (`discoveryReserve`). A Free cron run
+  has 10 ms of CPU, so the search asks for `searchPerPage` 30 results and `searchPagesPerRun` 1 page, and only the
+  fields the scanner uses are validated.
+- **Workers Paid:** removes the CPU limit and raises the subrequest limit. Raising `subrequestBudget` is the only
+  change needed; `searchPerPage` and `searchPagesPerRun` can go up too if you want faster discovery.
+
+Rate budget, from the constants in `weights.ts`. The 45 subrequests are shared by every source, so each row is its
+own worst case, and the rows cannot all reach their maximum in the same run.
+
+| Source | Max per run | Max per hour (6 runs) | Share of the limit |
+| ------ | ----------- | --------------------- | ------------------ |
+| GitHub core (repo, commits, checks, issues, contents) | 45 | 270 | 5.4% of 5,000 per hour (limit 80% = 4,000) |
+| GitHub search | 1 (`searchPagesPerRun`, never above `searchRequestsPerRun` 10) | 6 | at most 1 request a minute, limit 30 per minute |
+| npm registry | 39 (45 minus the 6 reserved) | 234 | no documented limit |
+| PyPI | 39 (same pool as npm) | 234 | no documented limit |
+| OSV.dev | 1 per scored grave, at most 39 | 234 | no documented limit |
+
+In practice a scored grave costs about 16 subrequests, so a run scores 2 or 3 graves. `POST /api/admin/scan` and the
+bury route use their own invocations, with the same 45 cap each.
 
 ### Tests
 

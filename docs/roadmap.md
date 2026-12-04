@@ -21,7 +21,7 @@ Kiro reads `.kiro/steering/` (product, tech, structure, house rules) on every ru
 | # | Phase | Delivers | Status |
 | --- | --- | --- | --- |
 | 1 | [Souls: sign-in & real users](../.kiro/specs/01-auth/brief.md) | Worker + `/api`, D1, GitHub App sign-in, sessions, stored avatar, real top bar & profile header, signed-out state | Implemented, awaiting Owner setup (GitHub App, D1, KV, secrets) |
-| 2 | [A real graveyard](../.kiro/specs/02-graveyard/brief.md) | Scanner cron, haunt scoring, cause of death, graves API, real file trees, server search | Brief ready |
+| 2 | [A real graveyard](../.kiro/specs/02-graveyard/brief.md) | Scanner cron, haunt scoring, cause of death, graves API, real file trees, server search | Implemented, awaiting Owner setup (App permissions, key, install, secrets, remote migration, live smoke check) |
 | 3 | [Real quests](../.kiro/specs/03-quests/brief.md) | Quest generation, claims, verification (API + webhooks), PR detection, rising | Brief ready |
 | 4 | [Progression](../.kiro/specs/04-progression/brief.md) | XP ledger, levels, perks, streaks, activity grid, notifications | Brief ready |
 | 5 | [Launch](../.kiro/specs/05-launch/brief.md) | Staging/prod, monitoring, rate limits, privacy & terms, tests, performance, domain | Brief ready |

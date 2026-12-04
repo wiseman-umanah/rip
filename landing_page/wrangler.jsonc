@@ -28,7 +28,9 @@
       // PLACEHOLDER: the owner replaces this with the id printed by `wrangler kv namespace create CACHE`.
       "id": "13de33ecb5ea4e999f6b6e29a8b78047"
     }
-  ]
+  ],
+  // One scan batch every 10 minutes: rescan, score pending candidates, then discovery.
+  "triggers": { "crons": ["*/10 * * * *"] }
   // Secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET) are never written here:
   // `wrangler secret put` in production, .dev.vars locally.
 }
