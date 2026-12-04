@@ -30,23 +30,23 @@ export function startSignIn(returnPath: string) {
   leaving = true;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const url = loginUrl(returnPath, tz);
+  // Coming back with the browser's back button can restore this page from the cache: lift the veil and allow another try.
+  let veil: HTMLElement | null = null;
+  const onPageShow = (e: PageTransitionEvent) => {
+    if (!e.persisted) return;
+    window.removeEventListener("pageshow", onPageShow);
+    veil?.remove();
+    leaving = false;
+  };
+  window.addEventListener("pageshow", onPageShow);
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   if (reduce) {
     window.location.assign(url);
     return;
   }
   playWhoosh(0.6);
-  const veil = closeVeil();
+  veil = closeVeil();
   setTimeout(() => window.location.assign(url), 650);
-  // Coming back with the browser's back button can restore this page from cache: lift the veil and allow another try.
-  window.addEventListener(
-    "pageshow",
-    () => {
-      veil.remove();
-      leaving = false;
-    },
-    { once: true },
-  );
 }
 
 /** Sign in and return to wherever the visitor is now; pass `returnPath` to override (the profile prompt does). */

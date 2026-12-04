@@ -2,7 +2,7 @@
 // Cloudflare Pages ignores this file; there you just set the build output directory to `out`.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "revenant",
+  "name": "rip",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
   // Deploys are production unless .dev.vars says ENVIRONMENT=development (it overrides this locally).
@@ -18,7 +18,7 @@
       "binding": "DB",
       "database_name": "revenant",
       // PLACEHOLDER: the owner replaces this with the id printed by `wrangler d1 create revenant`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "36f984d3-7d1b-4887-9e2e-7bd11c2fcf27",
       "migrations_dir": "migrations"
     }
   ],
@@ -26,7 +26,7 @@
     {
       "binding": "CACHE",
       // PLACEHOLDER: the owner replaces this with the id printed by `wrangler kv namespace create CACHE`.
-      "id": "00000000000000000000000000000000"
+      "id": "13de33ecb5ea4e999f6b6e29a8b78047"
     }
   ]
   // Secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET) are never written here:

@@ -27,8 +27,11 @@ not by Kiro. No real secret goes in any tracked file.
 GitHub → Settings → Developer settings → GitHub Apps → New GitHub App:
 
 - **Name:** Revenant (or any free name). **Homepage URL:** your production URL.
-- **Callback URLs:** `http://localhost:8787/api/auth/callback` and `https://<production-host>/api/auth/callback`.
-- **Request user authorization (OAuth) during installation:** enabled (used by the phase 3 installation flow).
+- **Callback URLs:** register **every** deployment's callback: `http://localhost:8787/api/auth/callback` and
+  `https://<production-host>/api/auth/callback`. The Worker sends `redirect_uri` (its own origin + `/api/auth/callback`)
+  on every sign-in, and GitHub rejects one that is not registered.
+- **Request user authorization (OAuth) during installation:** leave it **off** until phase 3. An install-initiated
+  callback carries no `state`, so the Worker would reject it.
 - **Webhook:** inactive for this phase.
 - **Permissions:** read-only only (no write access to anything).
 - Create the app, then **Generate a new client secret** and copy the client id and secret.
@@ -55,10 +58,11 @@ Copy `.dev.vars.example` to `.dev.vars`:
 | `GITHUB_CLIENT_ID`     | Client id of the GitHub App                                                                       |
 | `GITHUB_CLIENT_SECRET` | Client secret of the GitHub App                                                                   |
 | `ENVIRONMENT`          | `development` for local cookies and CORS. Anything else (the `production` default) is production |
-| `FRONTEND_ORIGIN`      | Optional, development only, `http://localhost:<port>`. Set it only when you run `pnpm dev`        |
+| `FRONTEND_ORIGIN`      | Optional, development only, `http://localhost:<port>`. Set it only when you run `pnpm dev` (:3000) against `wrangler dev` |
 
 `FRONTEND_ORIGIN` is used only when it is set. With it, sign-in returns to that origin and CORS allows it. Without
 it, the Worker redirects same-origin and sends no CORS allow-origin, which is what you want for `wrangler dev` alone.
+In `.dev.vars.example` it is commented out: uncomment it only for the `pnpm dev` + `wrangler dev` pair.
 
 ### 4. Run and deploy
 

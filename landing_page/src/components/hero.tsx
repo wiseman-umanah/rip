@@ -10,11 +10,16 @@ import treeImg from "@/assets/tree.webp";
 import { useLaunched } from "@/components/launch";
 import { RevenantLogo } from "@/components/revenant-logo";
 import { SCENE_PATH, useScene } from "@/components/scene";
+import { useSoul, type SoulState } from "@/lib/api/use-soul";
+import { startSignIn } from "@/lib/start-sign-in";
 import { ensureSound, isSoundRunning, playThunder, playWhoosh } from "@/lib/sound";
 import { onHaunt } from "@/lib/haunt";
 import { requestStrike } from "@/lib/strike";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
+
+/** How long the candle waits for "who is this?" before it stops waiting and just enters the graveyard. */
+export const SOUL_WAIT_MS = 1500;
 
 /** Fades and lifts a block in once the loader has gone. */
 function Rise({ delay, children, className }: { delay: number; children: React.ReactNode; className?: string }) {
@@ -87,11 +92,36 @@ function PumpkinGlow({ className, delay }: { className: string; delay: number })
 
 /**
  * "Light the Candle": a lightning strike right overhead, a rush of air, and the camera moves into
- * the graveyard (see components/experience.tsx for the shared stage).
+ * the graveyard (see components/experience.tsx for the shared stage). A signed-out visitor is then
+ * carried on to GitHub sign-in under the ember veil; a signed-in one just enters.
  */
 function Cta() {
   const { go } = useScene();
+  const soul = useSoul();
   const fired = useRef(false);
+  // The click handler outlives the render it was made in, so it reads the newest soul state from here.
+  const latest = useRef<SoulState>(soul);
+  useEffect(() => {
+    latest.current = soul;
+  }, [soul]);
+
+  /** The soul state once it is known, or whatever it still is after the wait (never blocks the film for long). */
+  const settledSoul = (): Promise<SoulState> =>
+    new Promise((resolve) => {
+      const deadline = Date.now() + SOUL_WAIT_MS;
+      const check = () => {
+        if (latest.current.status !== "loading" || Date.now() >= deadline) resolve(latest.current);
+        else setTimeout(check, 50);
+      };
+      check();
+    });
+
+  const enter = async () => {
+    const who = await settledSoul();
+    // Camera push first, then off to GitHub. An error or an unknown state never dead-ends: we just enter.
+    go("graveyard");
+    if (who.status === "signed-out" && !who.error) startSignIn("/graveyard");
+  };
 
   const onClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
@@ -101,7 +131,7 @@ function Cta() {
     const wasRunning = isSoundRunning();
     requestStrike(1);
     playWhoosh(0);
-    setTimeout(() => go("graveyard"), 260);
+    setTimeout(enter, 260);
     // If this click is what woke the audio, the thunder for this strike follows a beat later.
     if (!wasRunning) {
       await ensureSound();

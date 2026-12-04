@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exchangeCode, fetchGitHubUser } from "./client";
 
-const params = { clientId: "id", clientSecret: "secret", code: "abc" };
+const params = {
+  clientId: "id", clientSecret: "secret", code: "abc",
+  redirectUri: "https://rip.example/api/auth/callback",
+};
 
 function mockFetch(response: Response | Error) {
   const fn = vi.fn(async () => {
@@ -32,6 +35,7 @@ describe("exchangeCode", () => {
       client_id: "id",
       client_secret: "secret",
       code: "abc",
+      redirect_uri: "https://rip.example/api/auth/callback",
     });
   });
 

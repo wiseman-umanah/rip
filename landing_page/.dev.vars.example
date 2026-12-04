@@ -3,6 +3,7 @@ GITHUB_CLIENT_ID=your-github-app-client-id
 GITHUB_CLIENT_SECRET=your-github-app-client-secret
 # Overrides the "production" default in wrangler.jsonc. Leave it out and you get production cookies.
 ENVIRONMENT=development
-# Development only, and only when you use `pnpm dev` (Next on :3000): sign-in and CORS go back to it.
-# Must be http://localhost:<port>. Leave it out (or empty) when testing with `wrangler dev` alone.
-FRONTEND_ORIGIN=http://localhost:3000
+# Development only. Set it ONLY when you run `pnpm dev` (Next on :3000) against `wrangler dev`: sign-in and CORS then
+# go back to it. With `wrangler dev` alone (or `pnpm build && pnpm wrangler dev`), leave it unset.
+# Must be http://localhost:<port>.
+# FRONTEND_ORIGIN=http://localhost:3000

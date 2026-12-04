@@ -11,6 +11,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    // Wrangler/vitest write bundled Worker output here; it is generated, not our code.
+    ".wrangler/**",
     "next-env.d.ts",
   ]),
 ]);

@@ -33,6 +33,8 @@ export async function exchangeCode(params: {
   clientId: string;
   clientSecret: string;
   code: string;
+  /** Must equal the `redirect_uri` sent to the authorize URL. */
+  redirectUri: string;
 }): Promise<GitHubResult<string>> {
   let res: Response;
   try {
@@ -46,6 +48,7 @@ export async function exchangeCode(params: {
         client_id: params.clientId,
         client_secret: params.clientSecret,
         code: params.code,
+        redirect_uri: params.redirectUri,
       }),
     });
   } catch {

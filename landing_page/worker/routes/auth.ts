@@ -30,6 +30,11 @@ import { jsonError } from "../middleware/require-soul";
 const AUTHORIZE_URL = "https://github.com/login/oauth/authorize";
 const AVATAR_COUNT = 25;
 
+/** This deployment's callback. GitHub otherwise falls back to the app's first registered URL (localhost). */
+function callbackUrl(requestUrl: string): string {
+  return `${new URL(requestUrl).origin}/api/auth/callback`;
+}
+
 export const auth = new Hono<AppEnv>();
 
 /** Redirect target: a plain path in production, the dev frontend origin + path in development. */
@@ -71,6 +76,7 @@ auth.get("/login", (c) => {
   const url = new URL(AUTHORIZE_URL);
   url.searchParams.set("client_id", parsed.vars.GITHUB_CLIENT_ID);
   url.searchParams.set("state", state);
+  url.searchParams.set("redirect_uri", callbackUrl(c.req.url));
   return c.redirect(url.toString(), 302);
 });
 
@@ -99,6 +105,7 @@ auth.get("/callback", async (c) => {
     clientId: parsed.vars.GITHUB_CLIENT_ID,
     clientSecret: parsed.vars.GITHUB_CLIENT_SECRET,
     code,
+    redirectUri: callbackUrl(c.req.url),
   });
   if (!token.ok) return failed();
   const ghUser = await fetchGitHubUser(token.value);

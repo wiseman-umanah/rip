@@ -71,6 +71,36 @@ describe("GET /api/auth/login", () => {
     expect(header).toContain("Path=/api/auth/callback");
   });
 
+  it("tells GitHub to call back on the request's own origin", async () => {
+    for (const origin of ["https://rip.example.com", "http://localhost:8787"]) {
+      const res = await app.request(`${origin}/api/auth/login`, {}, env);
+      const location = new URL(res.headers.get("location")!);
+      expect(location.searchParams.get("redirect_uri")).toBe(
+        `${origin}/api/auth/callback`,
+      );
+    }
+  });
+
+  it("sends the same redirect_uri when exchanging the code", async () => {
+    const fetchMock = githubOk();
+    const origin = "https://rip.example.com";
+    const login = await app.request(`${origin}/api/auth/login`, {}, prodEnv);
+    const state = new URL(login.headers.get("location")!).searchParams.get(
+      "state",
+    )!;
+    const res = await app.request(
+      `${origin}/api/auth/callback?code=c&state=${state}`,
+      { headers: { cookie: cookiePairs(login) } },
+      prodEnv,
+    );
+    expect(res.status).toBe(302);
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    const call = calls.find(([u]) => String(u).includes("access_token"))!;
+    expect(JSON.parse(call[1].body as string)).toMatchObject({
+      redirect_uri: `${origin}/api/auth/callback`,
+    });
+  });
+
   it("falls back to /graveyard for a hostile return value", async () => {
     for (const bad of [
       "https://evil.example/",
